@@ -692,11 +692,14 @@ class TerzoConto_Admin {
 
 				echo '<td><input type="text" name="rows[' . esc_attr($i) . '][descrizione]" value="' . esc_attr($row['descrizione']) . '" style="width:100%"></td>';
 
-				echo '<td>' . $this->render_categoria_select_html(
-					$categorie,
-					'rows[' . esc_attr($i) . '][categoria_id]',
-					0,
-					true
+				echo '<td>' . wp_kses(
+					$this->render_categoria_select_html(
+						$categorie,
+						'rows[' . esc_attr($i) . '][categoria_id]',
+						0,
+						true
+					),
+					$this->get_category_select_allowed_html()
 				) . '</td>';
 				
 				echo '<td><select name="rows['.  esc_attr($i) .'][conto_id]" required>';
@@ -1018,19 +1021,7 @@ class TerzoConto_Admin {
 		echo '<p><label>' . esc_html__('Categoria', 'terzoconto-rendiconto-ets') . '</label><br />';
 		echo wp_kses(
             $this->render_categoria_select_html($categorie, 'categoria_associazione_id', $selected_categoria, true),
-            [
-                'select' => [
-                    'name' => true,
-                    'required' => true,
-                ],
-                'optgroup' => [
-                    'label' => true,
-                ],
-                'option' => [
-                    'value' => true,
-                    'selected' => true,
-                ],
-            ]
+            $this->get_category_select_allowed_html()
         );
 		echo '</p>';
 
@@ -1111,6 +1102,23 @@ class TerzoConto_Admin {
 
         return sprintf('%s - %s (%s)', $type_label, $area_label, $area !== '' ? $area : '-');
     }
+
+
+	private function get_category_select_allowed_html(): array {
+		return [
+			'select'   => [
+				'name'     => [],
+				'required' => [],
+			],
+			'optgroup' => [
+				'label' => [],
+			],
+			'option'   => [
+				'value'    => [],
+				'selected' => [],
+			],
+		];
+	}
 
 	private function render_categoria_select_html(array $categorie, string $name, int $selected = 0, bool $required = false): string {
 
