@@ -3,7 +3,7 @@
 Tutte le modifiche rilevanti a questo progetto saranno documentate in questo file.
 Il formato è basato su [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
-## [1.0.0] - 2024-01-20
+## [1.1.0] - 2026-05-27
 ### Aggiunto
 - Versione iniziale del plugin.
 - Gestione tabelle custom per Movimenti, Conti, Raccolte e Anagrafiche.
