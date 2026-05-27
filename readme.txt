@@ -4,7 +4,7 @@ Tags: accounting, nonprofit, ets, csv, finance
 Requires at least: 6.0
 Tested up to: 6.9
 Requires PHP: 7.4
-Stable tag: 1.0.0
+Stable tag: 1.1.0
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -50,7 +50,7 @@ Yes, imported data are validated according to predefined rules.
 
 == Changelog ==
 
-= 1.0.0 =
+= 1.1.0 =
 * Initial release
 * CSV import system
 * Data validation
@@ -58,7 +58,7 @@ Yes, imported data are validated according to predefined rules.
 
 == Upgrade Notice ==
 
-= 1.0.0 =
+= 1.1.0 =
 Initial release.
 
 == License ==
