@@ -25,6 +25,24 @@ Main features:
 * Modular architecture (services and repositories)
 * Extensible structure for future integrations
 
+== Project Status ==
+
+Terzo Conto is actively developed and already usable in production environments, although some planned features are still under development and documentation is currently limited.
+
+Planned future features include:
+
+* generation of the donation communication file for the Italian Revenue Agency (Agenzia delle Entrate);
+* support for the new simplified financial statement model ("Modello E") intended for Italian Third Sector Organizations (ETS) with annual revenues below €60,000;
+* expanded documentation and user guides.
+
+Feedback, bug reports, suggestions, and contributions are welcome.
+
+For support, collaboration, or contribution inquiries, you can contact:
+[gabriele.prandini@gmail.com](mailto:gabriele.prandini@gmail.com)
+
+Please note that support is provided on a best-effort basis.
+
+
 == Installation ==
 
 1. Upload the plugin folder to `/wp-content/plugins/`
@@ -42,11 +60,17 @@ The plugin follows WordPress best practices, but compatibility is not guaranteed
 = Are data validated? =
 Yes, imported data are validated according to predefined rules.
 
+
+
 == Screenshots ==
 
-1. Admin interface
-2. CSV import screen
-3. Validation results
+1. Rendiconto Modello D
+2. Rendiconto singola raccolta fondi occasionale
+3. Censimento Raccolta Fondi
+4. Censimento tipologia conti
+5. Tipologia dei movimenti, conformi al modello D
+6. Movimenti di cassa
+
 
 == Changelog ==
 
