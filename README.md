@@ -56,6 +56,11 @@ The plugin follows a **four-layer architecture**:
 
 ---
 
+## External linked
+- Read this article: https://www.gabrieleprandini.it/wp/gestire-il-rendiconto-ets-in-wordpress-nasce-terzo-conto/
+
+---
+
 ## ☕ Support the project
 
 Developed by **Gabriele Prandini (mjfan80)**  
@@ -99,6 +104,12 @@ Il plugin adotta un'architettura a **quattro strati** per garantire manutenibili
 - **Anno Fiscale:** Una volta salvato, un movimento **non può cambiare anno**. È necessario annullarlo e ricrearlo per correggere errori di data trans-annuali.
 - **Competenza:** Il sistema non gestisce e non gestirà la contabilità per competenza (ratei/risconti).
 - **Hooks:** Attualmente il plugin è "chiuso" per garantire la conformità fiscale. L'estendibilità tramite filtri è limitata alla Roadmap 1.1.0.
+
+---
+
+## Link Esterno
+- Leggi questo articolo: https://www.gabrieleprandini.it/wp/gestire-il-rendiconto-ets-in-wordpress-nasce-terzo-conto/
+
 
 ## ☕ Supporta il progetto
 Sviluppato e mantenuto da **Gabriele Prandini (mjfan80)**.
