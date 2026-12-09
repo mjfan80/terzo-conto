@@ -80,6 +80,8 @@ if (! empty($term_taxonomy_ids)) {
 
 $tables = [
     $wpdb->prefix . 'terzoconto_movimenti',
+    $wpdb->prefix . 'terzoconto_classificazioni_annuali',
+    $wpdb->prefix . 'terzoconto_esercizi',
     $wpdb->prefix . 'terzoconto_categorie_associazione',
     $wpdb->prefix . 'terzoconto_categorie_modello_d',
     $wpdb->prefix . 'terzoconto_conti',

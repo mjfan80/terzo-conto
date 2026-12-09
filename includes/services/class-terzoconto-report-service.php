@@ -16,11 +16,12 @@ class TerzoConto_Report_Service {
         $cat_assoc = esc_sql($wpdb->prefix . 'terzoconto_categorie_associazione');
         $cat_mod = esc_sql($wpdb->prefix . 'terzoconto_categorie_modello_d');
 
-        // Prendiamo TUTTE le voci del Modello D ufficiale (devono esserci tutte anche se a zero)
+        // Il prospetto esistente espone soltanto le sottovoci di gestione A–E.
         $table = esc_sql($cat_mod);
         
         $voci = $wpdb->get_results(
-            "SELECT * FROM {$table} ORDER BY area ASC, tipo DESC, numero ASC",
+            "SELECT * FROM {$table} WHERE area IN ('A', 'B', 'C', 'D', 'E') AND numero > 0
+             ORDER BY area ASC, tipo DESC, numero ASC",
             ARRAY_A
         );
 

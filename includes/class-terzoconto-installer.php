@@ -15,8 +15,8 @@ class TerzoConto_Installer {
 
         try {
             if (
-                $current_version !== false
-                && version_compare((string) $current_version, TERZOCONTO_DB_VERSION, '<')
+                $current_version === false
+                || version_compare((string) $current_version, TERZOCONTO_DB_VERSION, '<')
             ) {
                 self::install_or_update();
                 return;
@@ -37,28 +37,26 @@ class TerzoConto_Installer {
         $current_plugin_version = get_option(self::PLUGIN_VERSION_OPTION, false);
 
         try {
-            if ($current_version === false) {
-                self::maybe_create_tables();
-                self::maybe_seed_defaults();
-                self::register_attachment_taxonomy();
-
-                update_option(self::DB_VERSION_OPTION, TERZOCONTO_DB_VERSION, false);
-                update_option(self::PLUGIN_VERSION_OPTION, TERZOCONTO_VERSION, false);
-
-                return;
-            }
-
-            if (version_compare((string) $current_version, TERZOCONTO_DB_VERSION, '<')) {
-                self::maybe_create_tables();
-
-                $migrations_ran = self::run_migrations((string) $current_version);
-
-                if (! $migrations_ran) {
+            if ($current_version === false || version_compare((string) $current_version, TERZOCONTO_DB_VERSION, '<')) {
+                if (! add_option(self::MIGRATION_LOCK_OPTION, 1, '', 'no')) {
                     return;
                 }
 
-                self::maybe_seed_defaults();
-                update_option(self::DB_VERSION_OPTION, TERZOCONTO_DB_VERSION, false);
+                try {
+                    $current_version = get_option(self::DB_VERSION_OPTION, false);
+                    if ($current_version === false || version_compare((string) $current_version, TERZOCONTO_DB_VERSION, '<')) {
+                        self::maybe_create_tables();
+                        if (! self::required_tables_exist()) {
+                            throw new RuntimeException('TerzoConto database tables are incomplete.');
+                        }
+
+                        self::maybe_seed_defaults();
+                        self::run_migrations((string) $current_version);
+                        update_option(self::DB_VERSION_OPTION, TERZOCONTO_DB_VERSION, false);
+                    }
+                } finally {
+                    delete_option(self::MIGRATION_LOCK_OPTION);
+                }
             }
 
             if (version_compare((string) $current_plugin_version, TERZOCONTO_VERSION, '<')) {
@@ -171,34 +169,19 @@ class TerzoConto_Installer {
                     }
                 }
             },
+            '1.3.0' => [self::class, 'migrate_modello_e'],
         ];
     }
 
-    private static function run_migrations(string $current_version): bool {
-        $lock_acquired = add_option(self::MIGRATION_LOCK_OPTION, 1, '', 'no');
+    private static function run_migrations(string $current_version): void {
+        $migrations = self::get_migrations();
+        uksort($migrations, 'version_compare');
 
-        if (! $lock_acquired) {
-            return false;
-        }
-
-        try {
-            $migrations = self::get_migrations();
-            ksort($migrations, SORT_NATURAL);
-
-            foreach ($migrations as $version => $migration) {
-                if (version_compare($current_version, $version, '<')) {
-                    try {
-                        $migration();
-                    } catch (Throwable $exception) {
-                        error_log(sprintf('[TerzoConto] Migration %s failed: %s', $version, $exception->getMessage()));
-                        throw $exception;
-                    }
-                }
+        foreach ($migrations as $version => $migration) {
+            if (version_compare($current_version, $version, '<')
+                && version_compare($version, TERZOCONTO_DB_VERSION, '<=')) {
+                $migration();
             }
-
-            return true;
-        } finally {
-            delete_option(self::MIGRATION_LOCK_OPTION);
         }
     }
 
@@ -206,7 +189,7 @@ class TerzoConto_Installer {
         global $wpdb;
     
         $found = $wpdb->get_var(
-            $wpdb->prepare('SHOW TABLES LIKE %s', $table_name)
+            $wpdb->prepare('SHOW TABLES LIKE %s', $wpdb->esc_like($table_name))
         );
     
         return $found === $table_name;
@@ -218,6 +201,8 @@ class TerzoConto_Installer {
         $required_tables = [
             $wpdb->prefix . 'terzoconto_movimenti',
             $wpdb->prefix . 'terzoconto_categorie_associazione',
+            $wpdb->prefix . 'terzoconto_esercizi',
+            $wpdb->prefix . 'terzoconto_classificazioni_annuali',
             $wpdb->prefix . 'terzoconto_categorie_modello_d',
             $wpdb->prefix . 'terzoconto_conti',
             $wpdb->prefix . 'terzoconto_raccolte_fondi',
@@ -266,10 +251,11 @@ class TerzoConto_Installer {
         $result = $wpdb->get_var(
              $wpdb->prepare(
                 "SHOW INDEX FROM `$table_name` WHERE Key_name = %s",
-            $index_name)
+                $index_name
+            )
         );
 
-        return $result === $index_name;
+        return $result !== null;
     }
 
     private static function get_schema_statements(string $prefix, string $charset_collate): array {
@@ -283,9 +269,28 @@ class TerzoConto_Installer {
             codice VARCHAR(10) NOT NULL,
             nome VARCHAR(191) NOT NULL,
             ordinamento INT NOT NULL DEFAULT 0,
+            livello ENUM('analitica','macrovoce','comune') NOT NULL DEFAULT 'analitica',
+            parent_id BIGINT UNSIGNED NULL,
+            mostra_in_semplificata TINYINT(1) NOT NULL DEFAULT 0,
             PRIMARY KEY (id),
-            UNIQUE KEY unique_voce (area, numero, tipo)
+            UNIQUE KEY unique_voce (area, numero, tipo),
+            KEY parent_id (parent_id)
         ) {$charset_collate};";
+
+        $tables["{$prefix}terzoconto_esercizi"] = "CREATE TABLE {$prefix}terzoconto_esercizi (
+            anno SMALLINT UNSIGNED NOT NULL,
+            modalita ENUM('analitica','semplificata') NOT NULL DEFAULT 'analitica',
+            PRIMARY KEY (anno)
+        ) ENGINE=InnoDB {$charset_collate};";
+
+        $tables["{$prefix}terzoconto_classificazioni_annuali"] = "CREATE TABLE {$prefix}terzoconto_classificazioni_annuali (
+            anno SMALLINT UNSIGNED NOT NULL,
+            categoria_associazione_id BIGINT UNSIGNED NOT NULL,
+            voce_ministeriale_id BIGINT UNSIGNED NOT NULL,
+            PRIMARY KEY (anno, categoria_associazione_id),
+            KEY categoria_associazione_id (categoria_associazione_id),
+            KEY voce_ministeriale_id (voce_ministeriale_id)
+        ) ENGINE=InnoDB {$charset_collate};";
 
         $tables["{$prefix}terzoconto_categorie_associazione"] = "CREATE TABLE {$prefix}terzoconto_categorie_associazione (
             id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -417,6 +422,151 @@ class TerzoConto_Installer {
         update_option(self::SEED_VERSION_OPTION, TERZOCONTO_DB_VERSION, false);
     }
 
+    private static function migrate_modello_e(): void {
+        global $wpdb;
+
+        $catalogo = $wpdb->prefix . 'terzoconto_categorie_modello_d';
+        $categorie = $wpdb->prefix . 'terzoconto_categorie_associazione';
+        $movimenti = $wpdb->prefix . 'terzoconto_movimenti';
+        $esercizi = $wpdb->prefix . 'terzoconto_esercizi';
+        $annuali = $wpdb->prefix . 'terzoconto_classificazioni_annuali';
+
+        $gestione = [
+            'A' => [
+                'U' => [5, __('Uscite da attività di interesse generale', 'terzoconto-rendiconto-ets')],
+                'E' => [10, __('Entrate da attività di interesse generale', 'terzoconto-rendiconto-ets')],
+            ],
+            'B' => [
+                'U' => [5, __('Uscite da attività diverse', 'terzoconto-rendiconto-ets')],
+                'E' => [6, __('Entrate da attività diverse', 'terzoconto-rendiconto-ets')],
+            ],
+            'C' => [
+                'U' => [3, __('Uscite da attività di raccolta fondi', 'terzoconto-rendiconto-ets')],
+                'E' => [3, __('Entrate da attività di raccolta fondi', 'terzoconto-rendiconto-ets')],
+            ],
+            'D' => [
+                'U' => [5, __('Uscite da attività finanziarie e patrimoniali', 'terzoconto-rendiconto-ets')],
+                'E' => [5, __('Entrate da attività finanziarie e patrimoniali', 'terzoconto-rendiconto-ets')],
+            ],
+            'E' => [
+                'U' => [5, __('Uscite di supporto generale', 'terzoconto-rendiconto-ets')],
+                'E' => [2, __('Entrate di supporto generale', 'terzoconto-rendiconto-ets')],
+            ],
+        ];
+
+        foreach ($gestione as $area => $tipi) {
+            foreach ($tipi as $tipo => [$ultimo_numero, $nome]) {
+                self::upsert_voce_ministeriale($catalogo, $area, 0, $tipo, $nome, 'macrovoce');
+                $parent_id = self::get_id_macrovoce($catalogo, $area, $tipo);
+                self::query_or_fail($wpdb->prepare(
+                    "UPDATE {$catalogo} SET parent_id = %d,
+                        mostra_in_semplificata = CASE
+                            WHEN area = 'A' AND tipo = 'E' AND numero IN (4, 5) THEN 1
+                            WHEN area = 'C' AND numero = 2 THEN 1
+                            ELSE 0
+                        END
+                     WHERE area = %s AND tipo = %s AND numero BETWEEN 1 AND %d",
+                    $parent_id,
+                    $area,
+                    $tipo,
+                    $ultimo_numero
+                ));
+            }
+        }
+
+        $patrimonio = [
+            'U' => [
+                __('Uscite da investimenti in immobilizzazioni o da deflussi di capitale di terzi', 'terzoconto-rendiconto-ets'),
+                __('Investimenti in immobilizzazioni inerenti alle attività di interesse generale', 'terzoconto-rendiconto-ets'),
+                __('Investimenti in immobilizzazioni inerenti alle attività diverse', 'terzoconto-rendiconto-ets'),
+                __('Investimenti in attività finanziarie e patrimoniali', 'terzoconto-rendiconto-ets'),
+                __('Rimborso di finanziamenti per quota capitale e di prestiti', 'terzoconto-rendiconto-ets'),
+            ],
+            'E' => [
+                __('Entrate da disinvestimenti in immobilizzazioni o da flussi di capitale di terzi', 'terzoconto-rendiconto-ets'),
+                __('Disinvestimenti di immobilizzazioni inerenti alle attività di interesse generale', 'terzoconto-rendiconto-ets'),
+                __('Disinvestimenti di immobilizzazioni inerenti alle attività diverse', 'terzoconto-rendiconto-ets'),
+                __('Disinvestimenti di attività finanziarie e patrimoniali', 'terzoconto-rendiconto-ets'),
+                __('Ricevimento di finanziamenti e di prestiti', 'terzoconto-rendiconto-ets'),
+            ],
+        ];
+
+        foreach ($patrimonio as $tipo => $voci) {
+            self::upsert_voce_ministeriale($catalogo, 'F', 0, $tipo, $voci[0], 'macrovoce');
+            $parent_id = self::get_id_macrovoce($catalogo, 'F', $tipo);
+            foreach (array_slice($voci, 1, null, true) as $numero => $nome) {
+                self::upsert_voce_ministeriale($catalogo, 'F', $numero, $tipo, $nome, 'analitica', $parent_id);
+            }
+        }
+
+        self::upsert_voce_ministeriale($catalogo, 'T', 1, 'U', __('Imposte della gestione', 'terzoconto-rendiconto-ets'), 'comune');
+        self::upsert_voce_ministeriale($catalogo, 'T', 2, 'U', __('Imposte su investimenti, disinvestimenti e finanziamenti', 'terzoconto-rendiconto-ets'), 'comune');
+
+        self::query_or_fail(
+            "INSERT INTO {$esercizi} (anno, modalita)
+             SELECT DISTINCT anno, 'analitica' FROM {$movimenti} WHERE anno BETWEEN 1 AND 9999
+             ON DUPLICATE KEY UPDATE modalita = {$esercizi}.modalita"
+        );
+        self::query_or_fail(
+            "INSERT INTO {$annuali} (anno, categoria_associazione_id, voce_ministeriale_id)
+             SELECT anni.anno, ca.id, md.id
+             FROM (SELECT DISTINCT anno FROM {$movimenti} WHERE anno BETWEEN 1 AND 9999) anni
+             CROSS JOIN {$categorie} ca
+             INNER JOIN {$catalogo} md ON md.id = ca.modello_d_id
+             WHERE md.livello IN ('analitica', 'comune')
+             ON DUPLICATE KEY UPDATE voce_ministeriale_id = {$annuali}.voce_ministeriale_id"
+        );
+    }
+
+    private static function upsert_voce_ministeriale(
+        string $table,
+        string $area,
+        int $numero,
+        string $tipo,
+        string $nome,
+        string $livello,
+        int $parent_id = 0
+    ): void {
+        global $wpdb;
+
+        self::query_or_fail($wpdb->prepare(
+            "INSERT INTO {$table} (area, numero, tipo, codice, nome, livello, parent_id, ordinamento)
+             VALUES (%s, %d, %s, %s, %s, %s, NULLIF(%d, 0), %d)
+             ON DUPLICATE KEY UPDATE livello = VALUES(livello), parent_id = VALUES(parent_id)",
+            $area,
+            $numero,
+            $tipo,
+            $area . $numero,
+            $nome,
+            $livello,
+            $parent_id,
+            $numero
+        ));
+    }
+
+    private static function get_id_macrovoce(string $table, string $area, string $tipo): int {
+        global $wpdb;
+
+        $id = (int) $wpdb->get_var($wpdb->prepare(
+            "SELECT id FROM {$table} WHERE area = %s AND numero = 0 AND tipo = %s",
+            $area,
+            $tipo
+        ));
+        if ($id <= 0) {
+            throw new RuntimeException('TerzoConto could not resolve the parent catalogue entry.');
+        }
+
+        return $id;
+    }
+
+    private static function query_or_fail(string $sql): void {
+        global $wpdb;
+
+        if ($wpdb->query($sql) === false) {
+            throw new RuntimeException($wpdb->last_error);
+        }
+    }
+
     private static function seed_defaults(): void {
         global $wpdb;
 
@@ -478,9 +628,10 @@ class TerzoConto_Installer {
 
         foreach ($model_d as $index => $item) {
             $codice = $item[0] . (string) $item[1];
-            $wpdb->query(
+            self::query_or_fail(
                 $wpdb->prepare(
-                    "INSERT IGNORE INTO {$categorie_modello_d_table} (area, numero, tipo, codice, nome, ordinamento) VALUES (%s, %d, %s, %s, %s, %d)",
+                    "INSERT INTO {$categorie_modello_d_table} (area, numero, tipo, codice, nome, ordinamento)
+                     VALUES (%s, %d, %s, %s, %s, %d) ON DUPLICATE KEY UPDATE id = id",
                     $item[0],
                     $item[1],
                     $item[2],
@@ -496,23 +647,12 @@ class TerzoConto_Installer {
         );
 
         if ($categorie_assoc_count === 0) {
-            $model_d_rows = $wpdb->get_results(
-                "SELECT id, nome FROM {$categorie_modello_d_table} ORDER BY ordinamento ASC",
-                ARRAY_A
-            ) ?: [];
-
-            foreach ($model_d_rows as $row) {
-                $wpdb->insert(
-                    $categorie_associazione_table,
-                    [
-                        'nome' => $row['nome'],
-                        'modello_d_id' => (int) $row['id'],
-                        'descrizione' => null,
-                        'attiva' => 1,
-                    ],
-                    ['%s', '%d', '%s', '%d']
-                );
-            }
+            self::query_or_fail(
+                "INSERT INTO {$categorie_associazione_table} (nome, modello_d_id, attiva)
+                 SELECT nome, id, 1 FROM {$categorie_modello_d_table}
+                 WHERE area IN ('A', 'B', 'C', 'D', 'E') AND numero > 0
+                 ORDER BY ordinamento ASC"
+            );
         }
 
         $accounts = ['Cassa', 'Conto corrente', 'PayPal', 'Satispay'];
@@ -526,7 +666,9 @@ class TerzoConto_Installer {
             );
 
             if (! $exists) {
-                $wpdb->insert($conti_table, ['nome' => $account, 'attivo' => 1], ['%s', '%d']);
+                if ($wpdb->insert($conti_table, ['nome' => $account, 'attivo' => 1], ['%s', '%d']) === false) {
+                    throw new RuntimeException($wpdb->last_error);
+                }
             }
         }
     }

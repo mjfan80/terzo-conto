@@ -6,6 +6,7 @@ if (! defined('ABSPATH')) {
 
 require_once TERZOCONTO_PLUGIN_DIR . 'includes/repositories/class-terzoconto-movimenti-repository.php';
 require_once TERZOCONTO_PLUGIN_DIR . 'includes/repositories/class-terzoconto-categorie-repository.php';
+require_once TERZOCONTO_PLUGIN_DIR . 'includes/repositories/class-terzoconto-esercizi-repository.php';
 require_once TERZOCONTO_PLUGIN_DIR . 'includes/repositories/class-terzoconto-conti-repository.php';
 require_once TERZOCONTO_PLUGIN_DIR . 'includes/repositories/class-terzoconto-raccolte-repository.php';
 require_once TERZOCONTO_PLUGIN_DIR . 'includes/repositories/class-terzoconto-anagrafiche-repository.php';

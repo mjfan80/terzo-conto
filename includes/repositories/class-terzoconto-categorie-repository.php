@@ -50,6 +50,27 @@ class TerzoConto_Categorie_Repository {
         $table_modeld = esc_sql($this->table_modeld);
         return $wpdb->get_results(
             "SELECT * FROM $table_modeld
+             WHERE area IN ('A', 'B', 'C', 'D', 'E') AND numero > 0
+             ORDER BY FIELD(tipo, 'U', 'E') ASC, area ASC, numero ASC",
+            ARRAY_A
+        ) ?: [];
+    }
+
+    public function get_catalogo_ministeriale(string $modalita, bool $tutte_le_sottovoci = false): array {
+        global $wpdb;
+
+        $criteri = [
+            'analitica' => "livello IN ('analitica', 'comune')",
+            'semplificata' => $tutte_le_sottovoci
+                ? "livello IN ('macrovoce', 'comune', 'analitica')"
+                : "(livello IN ('macrovoce', 'comune') OR mostra_in_semplificata = 1)",
+        ];
+        if (! isset($criteri[$modalita])) {
+            return [];
+        }
+
+        return $wpdb->get_results(
+            "SELECT * FROM {$this->table_modeld} WHERE {$criteri[$modalita]}
              ORDER BY FIELD(tipo, 'U', 'E') ASC, area ASC, numero ASC",
             ARRAY_A
         ) ?: [];
