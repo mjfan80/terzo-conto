@@ -58,8 +58,12 @@ class TerzoConto_Movimenti_List_Table extends WP_List_Table {
 
 	protected function column_cb($item) {
 		return sprintf(
-			'<input type="checkbox" name="movimento_ids[]" value="%d" />',
-			absint($item['id'] ?? 0)
+			'<input type="checkbox" name="movimento_ids[]" value="%d" data-anno="%d" data-tipo="%s" aria-label="%s" />',
+			absint($item['id'] ?? 0),
+            (int) $item['anno'],
+            esc_attr($item['tipo']),
+            /* translators: %d: movement ID. */
+            esc_attr(sprintf(__('Seleziona movimento %d', 'terzoconto-rendiconto-ets'), $item['id']))
 		);
 	}
 	
@@ -142,6 +146,7 @@ class TerzoConto_Movimenti_List_Table extends WP_List_Table {
 		$conti_table       = esc_sql($wpdb->prefix . 'terzoconto_conti');
 		$categorie_assoc   = esc_sql($wpdb->prefix . 'terzoconto_categorie_associazione');
 		$categorie_modeld  = esc_sql($wpdb->prefix . 'terzoconto_categorie_modello_d');
+		$classificazioni   = esc_sql($wpdb->prefix . 'terzoconto_classificazioni_annuali');
 		$raccolte_table    = esc_sql($wpdb->prefix . 'terzoconto_raccolte_fondi');
 		$anagrafiche_table = esc_sql($wpdb->prefix . 'terzoconto_anagrafiche');
 
@@ -183,6 +188,12 @@ class TerzoConto_Movimenti_List_Table extends WP_List_Table {
 		$orderby_sql  = esc_sql($orderby);
 		$order_sql    = esc_sql($order);
 		$fallback_sql = esc_sql($fallback_order);
+		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- Read-only ledger filters.
+		$anno = (int) filter_var(wp_unslash($_GET['anno'] ?? ''), FILTER_VALIDATE_INT);
+		$categoria = (int) filter_var(wp_unslash($_GET['categoria'] ?? ''), FILTER_VALIDATE_INT);
+		$stato = sanitize_key(wp_unslash($_GET['stato_movimento'] ?? ''));
+		// phpcs:enable WordPress.Security.NonceVerification.Recommended
+		$stato = in_array($stato, ['attivo', 'annullato'], true) ? $stato : '';
 		
 		$results = $wpdb->get_results(
 		    $wpdb->prepare(
@@ -190,6 +201,8 @@ class TerzoConto_Movimenti_List_Table extends WP_List_Table {
 		        SELECT 
 		            m.*,
 		            c.nome AS conto_nome,
+		            ca.nome AS categoria_nome,
+		            md.id AS voce_id,
 		            md.tipo AS modello_tipo,
 		            md.codice AS modello_codice,
 		            r.nome AS raccolta_nome,
@@ -200,13 +213,16 @@ class TerzoConto_Movimenti_List_Table extends WP_List_Table {
 		        FROM {$movimenti_table} m
 		        LEFT JOIN {$conti_table} c ON c.id = m.conto_id
 		        LEFT JOIN {$categorie_assoc} ca ON ca.id = m.categoria_associazione_id
-		        LEFT JOIN {$categorie_modeld} md ON md.id = ca.modello_d_id
+		        LEFT JOIN {$classificazioni} cl ON cl.categoria_associazione_id = ca.id AND cl.anno = m.anno
+		        LEFT JOIN {$categorie_modeld} md ON md.id = cl.voce_ministeriale_id
 		        LEFT JOIN {$raccolte_table} r ON r.id = m.raccolta_fondi_id
 		        LEFT JOIN {$anagrafiche_table} a ON a.id = m.anagrafica_id
-		        WHERE m.id >= %d
+		        WHERE (%d = 0 OR m.anno = %d)
+		          AND (%d = 0 OR m.categoria_associazione_id = %d)
+		          AND (%s = '' OR m.stato = %s)
 		        ORDER BY $orderby_sql $order_sql $fallback_sql
 		        ",
-		        0
+		        $anno, $anno, $categoria, $categoria, $stato, $stato
 		    ),
 		    ARRAY_A
 		) ?: [];
@@ -217,11 +233,10 @@ class TerzoConto_Movimenti_List_Table extends WP_List_Table {
 			$item['conto'] = $item['conto_nome'] ?? '';
 
 			// CATEGORIA (es: UA1)
-			if (!empty($item['modello_tipo']) && !empty($item['modello_codice'])) {
-				$item['categoria'] = $item['modello_tipo'] . $item['modello_codice'];
-			} else {
-				$item['categoria'] = '';
-			}
+			$codice = $item['voce_id'] !== null ? $item['modello_tipo'] . $item['modello_codice'] : __('Classificazione annuale mancante', 'terzoconto-rendiconto-ets');
+			$item['categoria'] = $item['categoria_nome'] === null
+				? __('Categoria inesistente', 'terzoconto-rendiconto-ets')
+				: $item['categoria_nome'] . ' — ' . $codice;
 
 			// RACCOLTA
 			$item['raccolta'] = $item['raccolta_nome'] ?? '';

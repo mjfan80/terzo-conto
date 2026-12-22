@@ -185,8 +185,7 @@ class TerzoConto_Movimenti_Service {
 				}
 
 				return $this->movimenti->create( $data ) ? $data : false;
-			},
-			true
+			}
 		);
 
 		return $result !== false ? $result : new WP_Error(
@@ -233,9 +232,6 @@ class TerzoConto_Movimenti_Service {
 		if ( $categoria === null ) {
 			$errors->add( 'invalid_categoria_associazione', __( 'Seleziona una categoria esistente.', 'terzoconto-rendiconto-ets' ) );
 		} else {
-			if ( $categoria['modello_d_esistente'] === null ) {
-				$errors->add( 'classificazione_globale_orfana', __( 'La categoria punta a una voce globale inesistente.', 'terzoconto-rendiconto-ets' ) );
-			}
 			if ( ! (int) $categoria['attiva'] && $categoria_id !== (int) ( $current['categoria_associazione_id'] ?? 0 ) ) {
 				$errors->add( 'categoria_disattivata', __( 'La categoria selezionata è disattivata.', 'terzoconto-rendiconto-ets' ) );
 			}
@@ -250,9 +246,6 @@ class TerzoConto_Movimenti_Service {
 				}
 				if ( isset( $verso[ $data['tipo'] ] ) && $voce['tipo'] !== $verso[ $data['tipo'] ] ) {
 					$errors->add( 'verso_incoerente', __( 'Il verso del movimento non corrisponde alla voce ministeriale annuale.', 'terzoconto-rendiconto-ets' ) );
-				}
-				if ( ! TerzoConto_Categorie_Repository::is_voce_modello_d( $voce, (int) $categoria['modello_d_id'] ) ) {
-					$errors->add( 'classificazione_non_rendicontabile', __( 'La classificazione annuale non è compatibile con il rendiconto D attuale.', 'terzoconto-rendiconto-ets' ) );
 				}
 			}
 		}

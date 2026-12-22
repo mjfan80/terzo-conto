@@ -14,37 +14,6 @@ class TerzoConto_Categorie_Repository {
         $this->table_modeld = $wpdb->prefix . 'terzoconto_categorie_modello_d';
     }
 
-    public function get_associazione(): array {
-        global $wpdb;
-    
-        $table_assoc = esc_sql($this->table_assoc);
-        $table_modeld = esc_sql($this->table_modeld);
-    
-        return $wpdb->get_results(
-            $wpdb->prepare(
-                "
-                SELECT ca.*, 
-                       md.nome AS modello_d_nome,
-                       md.codice AS modello_d_codice,
-                       md.tipo AS modello_d_tipo,
-                       md.area AS modello_d_area,
-                       md.numero AS modello_d_numero
-                FROM {$table_assoc} ca
-                INNER JOIN {$table_modeld} md ON md.id = ca.modello_d_id
-                WHERE %d = %d
-                ORDER BY FIELD(md.tipo, 'U', 'E') ASC,
-                         md.area ASC,
-                         md.numero ASC,
-                         ca.nome ASC,
-                         ca.id ASC
-                ",
-                1,
-                1
-            ),
-            ARRAY_A
-        ) ?: [];
-    }
-
     public function get_modello_d(): array {
         global $wpdb;
         $table_modeld = esc_sql($this->table_modeld);
@@ -56,21 +25,53 @@ class TerzoConto_Categorie_Repository {
         ) ?: [];
     }
 
+    /**
+     * Legge le mappature annuali, incluse le categorie con riferimenti mancanti.
+     *
+     * @param int $anno Anno dell'esercizio.
+     * @return array
+     */
+    public function get_mappature_annuali( int $anno ): array {
+        global $wpdb;
+
+        $annuali = esc_sql($wpdb->prefix . 'terzoconto_classificazioni_annuali');
+        $movimenti = esc_sql($wpdb->prefix . 'terzoconto_movimenti');
+
+        return $wpdb->get_results(
+            $wpdb->prepare(
+                "SELECT ca.id, ca.nome, ca.attiva, cl.voce_ministeriale_id AS mappatura_id,
+                        va.id AS annuale_id, va.codice AS annuale_codice, va.nome AS annuale_nome,
+                        va.livello AS annuale_livello, va.area AS annuale_area, va.tipo AS annuale_tipo, va.numero AS annuale_numero,
+                        COALESCE(uso.totale, 0) AS movimenti,
+                        COALESCE(uso.entrate, 0) AS entrate, COALESCE(uso.uscite, 0) AS uscite
+                 FROM {$this->table_assoc} ca
+                 LEFT JOIN {$annuali} cl ON cl.categoria_associazione_id = ca.id AND cl.anno = %d
+                 LEFT JOIN {$this->table_modeld} va ON va.id = cl.voce_ministeriale_id
+                 LEFT JOIN (
+                    SELECT categoria_associazione_id, COUNT(*) AS totale,
+                           SUM(tipo = 'entrata') AS entrate, SUM(tipo = 'uscita') AS uscite
+                    FROM {$movimenti} WHERE anno = %d GROUP BY categoria_associazione_id
+                 ) uso ON uso.categoria_associazione_id = ca.id
+                 ORDER BY ca.nome, ca.id",
+                $anno,
+                $anno
+            ),
+            ARRAY_A
+        ) ?: array();
+    }
+
     public function find_by_id(int $id): ?array {
         global $wpdb;
 
         $categoria = $wpdb->get_row($wpdb->prepare(
-            "SELECT ca.id, ca.modello_d_id, ca.attiva, md.id AS modello_d_esistente
-             FROM {$this->table_assoc} ca LEFT JOIN {$this->table_modeld} md ON md.id = ca.modello_d_id
-             WHERE ca.id = %d",
+            "SELECT id, attiva FROM {$this->table_assoc} WHERE id = %d",
             $id
         ), ARRAY_A);
         return is_array($categoria) ? $categoria : null;
     }
 
-    public static function is_voce_modello_d(array $voce, ?int $id_globale = null): bool {
-        return ($id_globale === null || (int) $voce['id'] === $id_globale)
-            && $voce['livello'] === 'analitica' && (int) $voce['numero'] > 0
+    public static function is_voce_modello_d(array $voce): bool {
+        return $voce['livello'] === 'analitica' && (int) $voce['numero'] > 0
             && in_array($voce['area'], ['A', 'B', 'C', 'D', 'E'], true);
     }
 
@@ -94,26 +95,32 @@ class TerzoConto_Categorie_Repository {
         ) ?: [];
     }
 
-    public function create_associazione(string $nome, int $modello_d_id, string $descrizione): bool {
+    public function create_associazione(string $nome, int $voce_id, string $descrizione, int $anno): bool {
         $esercizi = new TerzoConto_Esercizi_Repository();
 
-        return $esercizi->in_transazione(function () use ($esercizi, $nome, $modello_d_id, $descrizione): bool {
+        return $esercizi->in_transazione(function () use ($esercizi, $nome, $voce_id, $descrizione, $anno): bool {
             global $wpdb;
 
-            $voce = $wpdb->get_row($wpdb->prepare(
-                "SELECT area, numero, livello FROM {$this->table_modeld} WHERE id = %d",
-                $modello_d_id
-            ), ARRAY_A);
-            if (! is_array($voce) || ! self::is_voce_modello_d($voce)) {
+            $esercizio = $esercizi->get($anno, true);
+            if ($esercizio === null) {
+                return false;
+            }
+
+            $livello = $wpdb->get_var($wpdb->prepare("SELECT livello FROM {$this->table_modeld} WHERE id = %d", $voce_id));
+            if (! $esercizi->livello_ammesso($anno, $esercizio['modalita'], (string) $livello)) {
                 return false;
             }
 
             $creata = $wpdb->insert(
                 $this->table_assoc,
-                ['nome' => $nome, 'modello_d_id' => $modello_d_id, 'descrizione' => $descrizione, 'attiva' => 1],
+                ['nome' => $nome, 'modello_d_id' => $voce_id, 'descrizione' => $descrizione, 'attiva' => 1],
                 ['%s', '%d', '%s', '%d']
             );
-            return $creata === 1 && $esercizi->inizializza_categoria((int) $wpdb->insert_id);
+            return $creata === 1 && $wpdb->insert(
+                $wpdb->prefix . 'terzoconto_classificazioni_annuali',
+                ['anno' => $anno, 'categoria_associazione_id' => (int) $wpdb->insert_id, 'voce_ministeriale_id' => $voce_id],
+                ['%d', '%d', '%d']
+            ) === 1;
         }, true);
     }
 }

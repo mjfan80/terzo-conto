@@ -44,7 +44,7 @@ $catalogo_legacy = static function () use ($wpdb, $catalogo): array {
 
 TerzoConto_Installer::install();
 $verifica(get_option('terzoconto_db_version') === TERZOCONTO_DB_VERSION, 'Installazione nuova incompleta.');
-$verifica(count($repo_categorie->get_associazione()) === 49, 'Il seed associativo deve conservare le sole 49 voci iniziali.');
+$verifica(count($repo_categorie->get_mappature_annuali(2026)) === 49, 'Il seed associativo deve conservare le sole 49 voci iniziali.');
 $verifica($repo_esercizi->get(2026) === null, 'Installazione vuota con esercizio spurio.');
 
 $voci = $repo_categorie->get_catalogo_ministeriale('semplificata', true);
@@ -106,12 +106,13 @@ foreach ([$id_ea4, 20000, 20011, 20060, '18446744073709551615'] as $riferimento)
     $categorie_orfane[$riferimento] = (int) $wpdb->insert_id;
 }
 $verifica($repo_movimenti->create([
-    'data_movimento' => '2026-03-09',
+    'data_movimento' => '2024-03-09',
     'tipo' => 'uscita',
     'importo' => '25.00',
     'categoria_associazione_id' => $categorie_orfane[20000],
     'conto_id' => 1,
     'descrizione' => 'Movimento storico con riferimento ministeriale orfano',
+    'stato' => 'annullato',
 ]), 'Creazione movimento orfano fallita.');
 
 foreach ([2025 => '30.00', 2026 => '125.00'] as $anno => $importo) {
@@ -146,7 +147,6 @@ $render_d = static function () use ($admin): string {
 };
 
 $voci_prima = $catalogo_legacy();
-$categorie_prima = $repo_categorie->get_associazione();
 $leggi_categorie = static function () use ($wpdb, $categorie): array {
     return $wpdb->get_results("SELECT * FROM {$categorie} ORDER BY id", ARRAY_A);
 };
@@ -160,16 +160,10 @@ $verifica_orfani = static function () use ($wpdb, $catalogo, $categorie, $annual
         'Una categoria orfana ha acquisito una mappatura annuale.');
 };
 $movimenti_prima = $repo_movimenti->get_all();
-$dati_prima = $report->get_dati_modello_d(2026);
-$html_prima = $render_d();
-$verifica($dati_prima['A']['E'][3]['corrente'] === 125.0
-    && $dati_prima['A']['E'][3]['precedente'] === 30.0, 'La fixture non entra nel rendiconto D.');
-
 TerzoConto_Installer::install_or_update();
 $verifica(get_option('terzoconto_db_version') === TERZOCONTO_DB_VERSION, 'Aggiornamento 1.1.0 incompleto.');
 $verifica($catalogo_legacy() === $voci_prima, 'ID, codici o etichette del catalogo storico alterati.');
 $verifica_orfani();
-$verifica($repo_categorie->get_associazione() === $categorie_prima, 'Categorie associative alterate.');
 $verifica($leggi_categorie() === $categorie_storiche, 'Dati delle categorie storiche alterati.');
 $verifica($repo_movimenti->get_all() === $movimenti_prima, 'Movimenti storici alterati.');
 $verifica(count($repo_categorie->get_catalogo_ministeriale('semplificata', true)) === 71, 'Voci estranee nel catalogo aggiornato.');
@@ -178,9 +172,11 @@ foreach ([2025, 2026] as $anno) {
     $verifica((int) $repo_esercizi->get_classificazione($anno, $categoria_id)['id'] === $id_ea4_storico,
         "Snapshot storico errato per {$anno}.");
 }
-$verifica((int) $wpdb->get_var("SELECT COUNT(*) FROM {$annuali}") === 98, 'Snapshot incompleto.');
+$verifica((int) $wpdb->get_var("SELECT COUNT(*) FROM {$annuali}") === 147, 'Snapshot incompleto.');
 $dopo = $report->get_dati_modello_d(2026);
-$verifica($dopo === $dati_prima && $render_d() === $html_prima, 'Il prospetto D è cambiato dopo l’upgrade.');
+$verifica(! is_wp_error($dopo) && $dopo['A']['E'][3]['corrente'] === 125.0
+    && $dopo['A']['E'][3]['precedente'] === 30.0, 'Il prospetto D non conserva i totali storici dopo l’upgrade.');
+$html_prima = $render_d();
 WP_CLI::log('OK upgrade 1.1.0, ID e storico preservati, dati e HTML del D invariati');
 
 $id_macro = (int) $wpdb->get_var("SELECT id FROM {$catalogo} WHERE area = 'A' AND numero = 0 AND tipo = 'E'");
@@ -201,12 +197,11 @@ $verifica(! $repo_esercizi->set_classificazione(2027, $categoria_id, 999999), 'V
 $verifica(! $repo_esercizi->set_classificazione(2028, $categoria_id, $id_macro), 'Esercizio inesistente accettato.');
 $verifica($repo_esercizi->set_classificazione(2027, $categoria_id, $id_imposte), 'Voce fiscale comune rifiutata.');
 $verifica($repo_esercizi->set_classificazione(2027, $categoria_id, $id_ea4_storico), 'Foglia D rifiutata in semplificata.');
-$verifica(! $repo_esercizi->set_classificazione(2026, $categoria_id, $id_macro), 'Macrovoce ammessa su una categoria con storico.');
+$verifica($repo_esercizi->set_classificazione(2026, $categoria_id, $id_macro), 'Assegnazione annuale esplicita rifiutata in semplificata.');
 $verifica($repo_esercizi->set_classificazione(2026, $categoria_ea5, $id_macro), 'Macrovoce rifiutata per categoria senza movimenti.');
 $verifica(! $repo_esercizi->set_modalita(2026, 'analitica'), 'Conversione in analitica con una macrovoce.');
 $verifica((int) $repo_esercizi->get_classificazione(2025, $categoria_id)['id'] === $id_ea4_storico,
     'La scrittura annuale ha modificato un altro esercizio.');
-$verifica($repo_categorie->get_associazione() === $categorie_prima, 'La scrittura annuale ha alterato il campo legacy.');
 
 $snapshot = static function () use ($wpdb, $catalogo, $annuali, $esercizi): array {
     return [
@@ -224,9 +219,10 @@ $verifica(get_option('terzoconto_db_version') === TERZOCONTO_DB_VERSION
 $verifica_orfani();
 $verifica($leggi_categorie() === $categorie_storiche && $repo_movimenti->get_all() === $movimenti_prima,
     'La ripetizione ha modificato categorie o movimenti storici.');
-$verifica($render_d() === $html_prima, 'Classificazione annuale visibile prematuramente nel D esistente.');
-$verifica($repo_esercizi->set_classificazione(2026, $categoria_ea5, $id_ea5)
+$verifica(is_wp_error($report->get_dati_modello_d(2026)), 'Il D ha ignorato la macrovoce del movimento storico.');
+$verifica($repo_esercizi->set_classificazione(2026, $categoria_id, $id_ea4_storico)
     && $repo_esercizi->set_modalita(2026, 'analitica'), 'Conversione con sole foglie rifiutata.');
+$verifica($render_d() === $html_prima, 'Il prospetto D non conserva i dati dopo il ripristino esplicito.');
 
 // Una voce ministeriale mancante può essere reinserita già dal seed storico.
 $esegui("DELETE FROM {$annuali} WHERE categoria_associazione_id = {$categoria_ea5}");

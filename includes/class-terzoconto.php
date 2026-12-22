@@ -17,6 +17,8 @@ require_once TERZOCONTO_PLUGIN_DIR . 'includes/services/class-terzoconto-movimen
 require_once TERZOCONTO_PLUGIN_DIR . 'includes/admin/class-terzoconto-admin.php';
 require_once TERZOCONTO_PLUGIN_DIR . 'includes/admin/class-terzoconto-admin-anagrafiche.php';
 require_once TERZOCONTO_PLUGIN_DIR . 'includes/admin/class-terzoconto-admin-settings.php';
+require_once TERZOCONTO_PLUGIN_DIR . 'includes/admin/class-terzoconto-admin-esercizi.php';
+require_once TERZOCONTO_PLUGIN_DIR . 'includes/admin/class-terzoconto-admin-categorie.php';
 
 class TerzoConto {
     public function run(): void {
@@ -26,11 +28,13 @@ class TerzoConto {
         if (is_admin()) {
             $movimenti_repository = new TerzoConto_Movimenti_Repository();
             $raccolte_repository = new TerzoConto_Raccolte_Repository();
+            $categorie_repository = new TerzoConto_Categorie_Repository();
+            $esercizi_repository = new TerzoConto_Esercizi_Repository();
 
             $admin = new TerzoConto_Admin(
                 $movimenti_repository,
                 new TerzoConto_Movimenti_Service($movimenti_repository, $raccolte_repository),
-                new TerzoConto_Categorie_Repository(),
+                $categorie_repository,
                 new TerzoConto_Conti_Repository(),
                 $raccolte_repository,
                 new TerzoConto_Anagrafiche_Repository(),
@@ -38,6 +42,12 @@ class TerzoConto {
                 new TerzoConto_Report_Service()
             );
             $admin->hooks();
+
+            $admin_esercizi = new TerzoConto_Admin_Esercizi($esercizi_repository);
+            $admin_esercizi->hooks();
+
+            $admin_categorie = new TerzoConto_Admin_Categorie($categorie_repository, $esercizi_repository);
+            $admin_categorie->hooks();
 
             $admin_anagrafiche = new TerzoConto_Admin_Anagrafiche(
                 new TerzoConto_Anagrafiche_Repository()

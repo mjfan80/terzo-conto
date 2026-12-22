@@ -23,33 +23,72 @@ class TerzoConto_Esercizi_Repository {
         $this->movimenti = $wpdb->prefix . 'terzoconto_movimenti';
     }
 
-    public function get(int $anno): ?array {
+    public function get(int $anno, bool $blocca = false): ?array {
         global $wpdb;
 
-        $esercizio = $wpdb->get_row($wpdb->prepare(
-            "SELECT anno, modalita FROM {$this->esercizi} WHERE anno = %d",
-            $anno
-        ), ARRAY_A);
+        $esercizio = $blocca
+            ? $wpdb->get_row($wpdb->prepare("SELECT anno, modalita FROM {$this->esercizi} WHERE anno = %d FOR UPDATE", $anno), ARRAY_A)
+            : $wpdb->get_row($wpdb->prepare("SELECT anno, modalita FROM {$this->esercizi} WHERE anno = %d", $anno), ARRAY_A);
 
         return is_array($esercizio) ? $esercizio : null;
     }
 
-    public function get_modalita_proposta(int $anno): string {
-        if ($anno >= self::PRIMO_ANNO_SEMPLIFICATO) {
-            $precedente = $this->get($anno - 1);
-            return $precedente['modalita'] ?? 'analitica';
-        }
+    /** @return array Esercizi in ordine decrescente. */
+    public function get_all(): array {
+        global $wpdb;
 
-        return 'analitica';
+        return $wpdb->get_results("SELECT anno, modalita FROM {$this->esercizi} ORDER BY anno DESC", ARRAY_A) ?: [];
     }
 
-    public function create(int $anno, string $modalita): bool {
+    public function get_modalita_proposta(int $anno): string {
+        $precedente = $this->get_precedente($anno);
+        $proposta = $precedente['modalita'] ?? 'analitica';
+        return $this->modalita_valida($anno, $proposta) ? $proposta : 'analitica';
+    }
+
+    private function get_precedente(int $anno): ?array {
+        global $wpdb;
+
+        return $wpdb->get_row($wpdb->prepare(
+            "SELECT anno, modalita FROM {$this->esercizi} WHERE anno < %d ORDER BY anno DESC LIMIT 1",
+            $anno
+        ), ARRAY_A);
+    }
+
+    /**
+     * Propone le assegnazioni dell'ultimo esercizio precedente compatibili con la nuova modalità.
+     */
+    public function get_proposte(int $anno, string $modalita): ?array {
+        global $wpdb;
+
+        $precedente = $this->get_precedente($anno);
+        if ($wpdb->last_error !== '') {
+            return null;
+        }
+        if ($precedente === null) {
+            return [];
+        }
+
+        $categorie = new TerzoConto_Categorie_Repository();
+        $righe = $categorie->get_mappature_annuali((int) $precedente['anno']);
+        if ($wpdb->last_error !== '') {
+            return null;
+        }
+        return array_values(array_filter(
+            $righe,
+            function (array $riga) use ($anno, $modalita): bool {
+                return $riga['annuale_id'] !== null && $this->livello_ammesso($anno, $modalita, $riga['annuale_livello']);
+            }
+        ));
+    }
+
+    public function create(int $anno, string $modalita, bool $solo_nuovo = false): bool {
         if (! $this->modalita_valida($anno, $modalita)) {
             return false;
         }
 
-        return $this->in_transazione(function () use ($anno, $modalita): bool {
-            return $this->inizializza_esercizio($anno, $modalita, false);
+        return $this->in_transazione(function () use ($anno, $modalita, $solo_nuovo): bool {
+            return $this->inizializza_esercizio($anno, $modalita, $solo_nuovo);
         }, true);
     }
 
@@ -70,13 +109,8 @@ class TerzoConto_Esercizi_Repository {
             }
 
             if ($modalita === 'analitica') {
-                $macrovoce = $wpdb->get_var($wpdb->prepare(
-                    "SELECT 1 FROM {$this->annuali} ca
-                     INNER JOIN {$this->catalogo} md ON md.id = ca.voce_ministeriale_id
-                     WHERE ca.anno = %d AND md.livello = 'macrovoce' LIMIT 1",
-                    $anno
-                ));
-                if ($macrovoce !== null || $wpdb->last_error !== '') {
+                $incomplete = $this->get_categorie_incomplete($anno);
+                if ($incomplete === null || $incomplete !== []) {
                     return false;
                 }
             }
@@ -89,6 +123,31 @@ class TerzoConto_Esercizi_Repository {
                 ['%d']
             ) !== false;
         });
+    }
+
+    /**
+     * Categorie usate che richiedono un intervento prima dell'analitica.
+     * Include i riferimenti associativi orfani e i movimenti annullati.
+     */
+    public function get_categorie_incomplete(int $anno): ?array {
+        global $wpdb;
+
+        $rows = $wpdb->get_results($wpdb->prepare(
+            "SELECT m.categoria_associazione_id, ca.nome, COUNT(*) AS movimenti,
+                    SUM(m.tipo = 'entrata') AS entrate, SUM(m.tipo = 'uscita') AS uscite
+             FROM {$this->movimenti} m
+             LEFT JOIN {$this->categorie} ca ON ca.id = m.categoria_associazione_id
+             LEFT JOIN {$this->annuali} a ON a.anno = m.anno AND a.categoria_associazione_id = ca.id
+             LEFT JOIN {$this->catalogo} md ON md.id = a.voce_ministeriale_id
+             WHERE m.anno = %d
+             GROUP BY m.categoria_associazione_id, ca.nome, md.id, md.livello, md.tipo
+             HAVING ca.nome IS NULL OR md.id IS NULL OR md.livello NOT IN ('analitica', 'comune')
+                 OR COUNT(*) <> SUM(CASE WHEN (m.tipo = 'entrata' AND md.tipo = 'E')
+                   OR (m.tipo = 'uscita' AND md.tipo = 'U') THEN 1 ELSE 0 END)
+             ORDER BY ca.nome, m.categoria_associazione_id",
+            $anno
+        ), ARRAY_A);
+        return $wpdb->last_error === '' ? $rows : null;
     }
 
     /**
@@ -129,7 +188,7 @@ class TerzoConto_Esercizi_Repository {
             }
 
             $voce = $wpdb->get_row($wpdb->prepare(
-                "SELECT md.*, ca.modello_d_id AS id_globale FROM {$this->categorie} ca
+                "SELECT md.livello, md.tipo FROM {$this->categorie} ca
                  INNER JOIN {$this->catalogo} md ON md.id = %d WHERE ca.id = %d",
                 $voce_id,
                 $categoria_id
@@ -139,16 +198,16 @@ class TerzoConto_Esercizi_Repository {
                 return false;
             }
 
-            // Il D legge la voce globale anche per i movimenti registrati prima di questo cambio.
-            if (! TerzoConto_Categorie_Repository::is_voce_modello_d($voce, (int) $voce['id_globale'])) {
-                $in_uso = $wpdb->get_var($wpdb->prepare(
-                    "SELECT 1 FROM {$this->movimenti} WHERE anno = %d AND categoria_associazione_id = %d LIMIT 1",
-                    $anno,
-                    $categoria_id
-                ));
-                if ($in_uso !== null || $wpdb->last_error !== '') {
-                    return false;
-                }
+            $tipo = $voce['tipo'] === 'E' ? 'entrata' : 'uscita';
+            $incompatibile = $wpdb->get_var($wpdb->prepare(
+                "SELECT 1 FROM {$this->movimenti}
+                 WHERE anno = %d AND categoria_associazione_id = %d AND tipo <> %s LIMIT 1",
+                $anno,
+                $categoria_id,
+                $tipo
+            ));
+            if ($incompatibile !== null || $wpdb->last_error !== '') {
+                return false;
             }
 
             return $wpdb->query($wpdb->prepare(
@@ -175,22 +234,6 @@ class TerzoConto_Esercizi_Repository {
                 || ($livello === 'macrovoce' && $modalita === 'semplificata'));
     }
 
-    /**
-     * Inizializza le mappature per una categoria appena creata.
-     * Da chiamare nella stessa transazione dell'inserimento della categoria.
-     */
-    public function inizializza_categoria(int $categoria_id): bool {
-        global $wpdb;
-
-        return $wpdb->query($wpdb->prepare(
-            "INSERT INTO {$this->annuali} (anno, categoria_associazione_id, voce_ministeriale_id)
-             SELECT es.anno, ca.id, ca.modello_d_id FROM {$this->esercizi} es
-             CROSS JOIN {$this->categorie} ca WHERE ca.id = %d
-             ON DUPLICATE KEY UPDATE voce_ministeriale_id = {$this->annuali}.voce_ministeriale_id",
-            $categoria_id
-        )) !== false;
-    }
-
     private function inizializza_esercizio(int $anno, string $modalita, bool $solo_nuovo): bool {
         global $wpdb;
 
@@ -206,39 +249,47 @@ class TerzoConto_Esercizi_Repository {
             $creato = $wpdb->insert($this->esercizi, ['anno' => $anno, 'modalita' => $modalita], ['%d', '%s']);
         }
 
-        return $creato === 1 && $wpdb->query($wpdb->prepare(
-            "INSERT INTO {$this->annuali} (anno, categoria_associazione_id, voce_ministeriale_id)
-             SELECT %d, ca.id, md.id FROM {$this->categorie} ca
-             INNER JOIN {$this->catalogo} md ON md.id = ca.modello_d_id
-             WHERE md.livello = 'analitica' AND md.area IN ('A', 'B', 'C', 'D', 'E') AND md.numero > 0
-             ON DUPLICATE KEY UPDATE voce_ministeriale_id = {$this->annuali}.voce_ministeriale_id",
-            $anno
-        )) !== false;
+        if ($creato !== 1) {
+            return false;
+        }
+
+        $proposte = $this->get_proposte($anno, $modalita);
+        if ($proposte === null) {
+            return false;
+        }
+        foreach (array_chunk($proposte, 200) as $gruppo) {
+            $valori = [];
+            foreach ($gruppo as $riga) {
+                array_push($valori, $anno, (int) $riga['id'], (int) $riga['annuale_id']);
+            }
+            $segnaposto = implode(', ', array_fill(0, count($gruppo), '(%d, %d, %d)'));
+            if ($wpdb->query($wpdb->prepare(
+                "INSERT INTO {$this->annuali} (anno, categoria_associazione_id, voce_ministeriale_id)
+                 VALUES {$segnaposto}
+                 ON DUPLICATE KEY UPDATE voce_ministeriale_id = {$this->annuali}.voce_ministeriale_id",
+                $valori
+            )) === false) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**
-     * Serializza le scritture dello stesso anno. L'apertura operativa di un
-     * anno senza registrazioni usa la modalità analitica finché manca la UI.
+     * Serializza le scritture dello stesso anno.
      *
      * @return mixed Risultato dell'operazione, WP_Error oppure false.
      */
-    public function con_esercizio_bloccato(int $anno, callable $operazione, bool $inizializza = false) {
-        $nuovo = $inizializza && $this->get($anno) === null;
-
-        return $this->in_transazione(function () use ($anno, $operazione, $inizializza) {
+    public function con_esercizio_bloccato(int $anno, callable $operazione) {
+        return $this->in_transazione(function () use ($anno, $operazione) {
             global $wpdb;
 
             $modalita = $wpdb->get_var($wpdb->prepare(
                 "SELECT modalita FROM {$this->esercizi} WHERE anno = %d FOR UPDATE",
                 $anno
             ));
-            if ($modalita === null && $wpdb->last_error === '' && $inizializza
-                && $this->inizializza_esercizio($anno, 'analitica', true)) {
-                $modalita = 'analitica';
-            }
-
             return $operazione(is_string($modalita) ? $modalita : null);
-        }, $nuovo);
+        });
     }
 
     /**

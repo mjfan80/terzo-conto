@@ -13,6 +13,7 @@ class TerzoConto_Admin {
     private ?array $submitted_movimento = null;
     private ?array $submitted_conto = null;
     private ?array $submitted_raccolta = null;
+    private array $opzioni_categorie = [];
 
     private TerzoConto_Admin_Security $security;
     private TerzoConto_Admin_Validator $validator;
@@ -40,6 +41,7 @@ class TerzoConto_Admin {
 		add_action('admin_menu', [$this, 'register_menu']);
 		add_action('admin_init', [$this, 'handle_post_actions']);
 		add_action('admin_enqueue_scripts', [$this, 'enqueue_assets']);
+        add_action('wp_ajax_terzoconto_categorie_annuali', [$this, 'ajax_categorie_annuali']);
 	}
 
     public function register_menu(): void {
@@ -54,7 +56,6 @@ class TerzoConto_Admin {
             30
         );
         add_submenu_page('terzoconto', __('Movimenti', 'terzoconto-rendiconto-ets'), __('Movimenti', 'terzoconto-rendiconto-ets'), $cap, 'terzoconto', [$this, 'render_movimenti']);
-        add_submenu_page('terzoconto', __('Categorie', 'terzoconto-rendiconto-ets'), __('Categorie', 'terzoconto-rendiconto-ets'), $cap, 'terzoconto-categorie', [$this, 'render_categorie']);
         add_submenu_page('terzoconto', __('Conti', 'terzoconto-rendiconto-ets'), __('Conti', 'terzoconto-rendiconto-ets'), $cap, 'terzoconto-conti', [$this, 'render_conti']);
         add_submenu_page('terzoconto', __('Raccolte fondi', 'terzoconto-rendiconto-ets'), __('Raccolte fondi', 'terzoconto-rendiconto-ets'), $cap, 'terzoconto-raccolte', [$this, 'render_raccolte']);
         add_submenu_page('terzoconto', __('Import', 'terzoconto-rendiconto-ets'), __('Import', 'terzoconto-rendiconto-ets'), $cap, 'terzoconto-import', [$this, 'render_import']);
@@ -148,8 +149,6 @@ class TerzoConto_Admin {
         }
 
         $stato_filter = $this->get_movimento_stato_filter();
-        $movimenti = []; // query fatta dentro la list-table
-        $categorie = $this->categorie->get_associazione();
         $conti = $this->conti->get_all();
         $raccolte = $this->raccolte->get_aperte();
         $anagrafiche = $this->anagrafiche->search('');
@@ -178,18 +177,12 @@ class TerzoConto_Admin {
             }
         }
 
-        if ($stato_filter !== '') {
-            $movimenti = array_values(array_filter($movimenti, static function (array $row) use ($stato_filter): bool {
-                return (string) ($row['stato'] ?? '') === $stato_filter;
-            }));
-        }
-
         echo '<div class="wrap"><h1>' . esc_html__('TerzoConto - Movimenti', 'terzoconto-rendiconto-ets') . '</h1>';
         $this->render_movimenti_notice(); 
 		settings_errors('terzoconto');
-        $this->render_movimento_form($categorie, $conti, $raccolte, $anagrafiche, $movimento);
+        $this->render_movimento_form($conti, $raccolte, $anagrafiche, $movimento);
         $this->render_movimenti_filters($stato_filter);
-        $table = new TerzoConto_Movimenti_List_Table($movimenti);
+        $table = new TerzoConto_Movimenti_List_Table();
         $table->prepare_items();
 		echo '<form method="post">';
 		wp_nonce_field('terzoconto_action_nonce', 'tc_bulk_nonce');
@@ -200,12 +193,20 @@ class TerzoConto_Admin {
 
 		echo '<strong>' . esc_html__('Modifica massiva', 'terzoconto-rendiconto-ets') . '</strong><br /><br />';
 
-		echo '<select name="bulk_categoria_id">';
-		echo '<option value="">' . esc_html__('-- Categoria (opzionale) --', 'terzoconto-rendiconto-ets') . '</option>';
-		foreach ($categorie as $cat) {
-			echo '<option value="'.esc_attr($cat['id']).'">'.esc_html($cat['nome']).'</option>';
-		}
-		echo '</select> ';
+        $bulk_categorie = [];
+        $contesti = [];
+        foreach ($table->items as $riga) {
+            $contesti[$riga['anno'] . $riga['tipo']] = [(int) $riga['anno'], $riga['tipo']];
+        }
+        foreach ($contesti as [$anno, $tipo]) {
+            foreach ($this->get_opzioni_categorie($anno, $tipo) as $opzione) {
+                $bulk_categorie[$opzione['id']] = ['id' => $opzione['id'], 'nome' => $opzione['nome'], 'codice' => ''];
+            }
+        }
+        echo wp_kses(
+            $this->render_categoria_select_html($bulk_categorie, 'bulk_categoria_id', 0, false, 'bulk'),
+            $this->get_category_select_allowed_html()
+        );
 
 		echo '<select name="bulk_conto_id">';
 		echo '<option value="">' . esc_html__('-- Conto (opzionale) --', 'terzoconto-rendiconto-ets') . '</option>';
@@ -244,6 +245,7 @@ class TerzoConto_Admin {
 		$plugin_pages = [
 			'toplevel_page_terzoconto',
 			'terzoconto_page_terzoconto-categorie',
+            'terzoconto_page_terzoconto-esercizi',
 			'terzoconto_page_terzoconto-conti',
 			'terzoconto_page_terzoconto-raccolte',
 			'terzoconto_page_terzoconto-import',
@@ -253,6 +255,16 @@ class TerzoConto_Admin {
 		if (! in_array($hook, $plugin_pages, true)) {
 			return;
 		}
+
+        if (in_array($hook, ['toplevel_page_terzoconto', 'terzoconto_page_terzoconto-import'], true)) {
+            wp_enqueue_script('terzoconto-categorie-annuali', TERZOCONTO_PLUGIN_URL . 'assets/js/categorie-annuali.js', [], TERZOCONTO_VERSION, true);
+            wp_localize_script('terzoconto-categorie-annuali', 'terzoContoCategorie', [
+                'url' => admin_url('admin-ajax.php'),
+                'nonce' => wp_create_nonce('terzoconto_categorie_annuali'),
+                'placeholder' => __('Seleziona categoria', 'terzoconto-rendiconto-ets'),
+                'failed' => __('Impossibile caricare le categorie. Riprova.', 'terzoconto-rendiconto-ets'),
+            ]);
+        }
 
 		$select2_version = '4.1.0-rc.0';
 		$select2_base_url = TERZOCONTO_PLUGIN_URL . 'assets/vendor/select2/';
@@ -434,33 +446,6 @@ class TerzoConto_Admin {
         }
     }
 
-    public function render_categorie(): void {
-        if (! $this->security->assert_manage_capability()) {
-            wp_die(esc_html__('Non autorizzato.', 'terzoconto-rendiconto-ets'));
-        }
-
-        $categorie = $this->categorie->get_associazione();
-
-        echo '<div class="wrap"><h1>' . esc_html__('Categorie', 'terzoconto-rendiconto-ets') . '</h1>';
-        echo '<form method="post" enctype="multipart/form-data">';
-		wp_nonce_field('terzoconto_action_nonce');
-		echo '<input type="hidden" name="terzoconto_action" value="import_preview" />';
-		echo '<p><select name="provider">
-		<option value="generico">' . esc_html__('CSV generico', 'terzoconto-rendiconto-ets') . '</option>
-		<option value="paypal">' . esc_html__('CSV PayPal', 'terzoconto-rendiconto-ets') . '</option>
-		<option value="satispay">' . esc_html__('CSV Satispay', 'terzoconto-rendiconto-ets') . '</option>
-		</select></p>';
-		echo '<p><input type="file" name="csv_file" accept=".csv" required /></p>';
-		submit_button(__('Carica e anteprima', 'terzoconto-rendiconto-ets'));
-		echo '</form>';
-
-        echo '<table class="widefat"><thead><tr><th>' . esc_html__('Nome', 'terzoconto-rendiconto-ets') . '</th><th>' . esc_html__('Modello D', 'terzoconto-rendiconto-ets') . '</th></tr></thead><tbody>';
-        foreach ($categorie as $cat) {
-            echo '<tr><td>' . esc_html($cat['nome']) . '</td><td>' . esc_html($cat['modello_d_codice'] . ' - ' . $cat['modello_d_nome']) . '</td></tr>';
-        }
-        echo '</tbody></table></div>';
-    }
-
     public function render_conti(): void {
         if (! $this->security->assert_manage_capability()) {
             wp_die(esc_html__('Non autorizzato.', 'terzoconto-rendiconto-ets'));
@@ -581,12 +566,12 @@ class TerzoConto_Admin {
 
 		$preview = get_transient($this->get_import_preview_transient_key());
 
-		$categorie = $this->categorie->get_associazione();
 		$conti = $this->conti->get_all();
 
 		echo '<div class="wrap"><h1>' . esc_html__('Import CSV', 'terzoconto-rendiconto-ets') . '</h1>';
 
 		settings_errors('terzoconto');
+		echo '<p><a href="' . esc_url( admin_url( 'admin.php?page=terzoconto-esercizi' ) ) . '">' . esc_html__( 'Configura gli esercizi presenti nel CSV', 'terzoconto-rendiconto-ets' ) . '</a></p>';
 		
 		echo '<div style="background:#fff;border:1px solid #ccd0d4;padding:12px 16px;margin:12px 0;max-width:900px;">';
 
@@ -673,6 +658,7 @@ class TerzoConto_Admin {
 
 				echo '<td>
 					<select name="rows[' . esc_attr($i) . '][tipo]">
+						<option value="" ' . selected($row['tipo'], '', false) . '>' . esc_html__('Seleziona verso', 'terzoconto-rendiconto-ets') . '</option>
 						<option value="entrata" ' . selected($row['tipo'], 'entrata', false) . '>' . esc_html__('Entrata', 'terzoconto-rendiconto-ets') . '</option>
 						<option value="uscita" ' . selected($row['tipo'], 'uscita', false) . '>' . esc_html__('Uscita', 'terzoconto-rendiconto-ets') . '</option>
 					</select>
@@ -682,10 +668,11 @@ class TerzoConto_Admin {
 
 				echo '<td>' . wp_kses(
 					$this->render_categoria_select_html(
-						$categorie,
-						'rows[' . esc_attr($i) . '][categoria_id]',
+						$this->get_opzioni_categorie((int) substr($row['data_movimento'], 0, 4), $row['tipo']),
+						'rows[' . $i . '][categoria_id]',
 						(int) ($row['categoria_associazione_id'] ?? 0),
-						true
+						true,
+						'riga'
 					),
 					$this->get_category_select_allowed_html()
 				) . '</td>';
@@ -727,12 +714,23 @@ class TerzoConto_Admin {
 				echo '<input type="hidden" name="import_valid_rows" value="1" />';
 				echo '<input type="hidden" name="import_preview_id" value="' . esc_attr($preview['id']) . '" />';
 
-				echo '<p><select name="categoria_associazione_id" required>';
-				echo '<option value="0">' . esc_html__('Seleziona categoria', 'terzoconto-rendiconto-ets') . '</option>';
-				foreach ($categorie as $categoria) {
-				    echo '<option value="' . esc_attr($categoria['id']) . '">' . esc_html($categoria['nome']) . '</option>';
-				}
-				echo '</select></p>';
+                $comuni = null;
+                foreach ($valid_rows as $row) {
+                    $opzioni = array_column(
+                        $this->get_opzioni_categorie((int) substr($row['data_movimento'], 0, 4), $row['tipo']),
+                        null,
+                        'id'
+                    );
+                    $comuni = $comuni === null ? $opzioni : array_intersect_key($comuni, $opzioni);
+                }
+                echo '<p>' . esc_html__('La categoria deve essere compatibile con anno e verso di tutte le righe valide. Per assegnare categorie diverse usa la tabella.', 'terzoconto-rendiconto-ets') . '</p>';
+                foreach ($comuni ?? [] as $indice => $categoria_comune) {
+                    $comuni[$indice]['codice'] = '';
+                }
+                echo '<p>' . wp_kses(
+                    $this->render_categoria_select_html($comuni ?? [], 'categoria_associazione_id', 0, true),
+                    $this->get_category_select_allowed_html()
+                ) . '</p>';
 
 				echo '<p><select name="conto_id" required>';
 				echo '<option value="0">' . esc_html__('Seleziona conto', 'terzoconto-rendiconto-ets') . '</option>';
@@ -763,12 +761,17 @@ class TerzoConto_Admin {
 
         $tab = sanitize_text_field(wp_unslash($_GET['tab'] ?? 'modello_d'));
         $year = isset($_GET['year']) ? absint(wp_unslash($_GET['year'])) : (int) gmdate('Y');
+        $dati_modello = $tab === 'modello_d' ? $this->report_service->get_dati_modello_d($year) : null;
 
         echo '<div class="wrap tc-report-wrap">';
         
         // CONTROLLI (NON STAMPABILI)
         echo '<div class="tc-no-print" style="margin-bottom: 20px; border-bottom: 1px solid #ccc; padding-bottom: 10px;">';
-        echo '<h1>' . esc_html__('Report e Stampe', 'terzoconto-rendiconto-ets') . ' <button class="button button-primary tc-print-btn" onclick="window.print();"><span class="dashicons dashicons-printer" style="margin-top:4px;"></span> ' . esc_html__('Stampa PDF', 'terzoconto-rendiconto-ets') . '</button></h1>';
+        echo '<h1>' . esc_html__('Report e Stampe', 'terzoconto-rendiconto-ets');
+        if (! is_wp_error($dati_modello)) {
+            echo ' <button class="button button-primary tc-print-btn" onclick="window.print();"><span class="dashicons dashicons-printer" style="margin-top:4px;"></span> ' . esc_html__('Stampa PDF', 'terzoconto-rendiconto-ets') . '</button>';
+        }
+        echo '</h1>';
         
         echo '<h2 class="nav-tab-wrapper">';
         echo '<a href="' . esc_url(add_query_arg(['page' => 'terzoconto-report', 'tab' => 'modello_d'], admin_url('admin.php'))) . '" class="nav-tab ' . esc_attr($tab === 'modello_d' ? 'nav-tab-active' : '') . '">' . esc_html__('Modello D (Rendiconto per Cassa)', 'terzoconto-rendiconto-ets') . '</a>';
@@ -784,7 +787,7 @@ class TerzoConto_Admin {
                     <input type="hidden" name="page" value="terzoconto-report" />
                     <input type="hidden" name="tab" value="modello_d" />
 					<strong>' . esc_html__('Anno di riferimento:', 'terzoconto-rendiconto-ets') . '</strong>
-					<input type="number" name="year" value="' . esc_attr((string) $year) . '" min="2000" max="2100" style="width: 80px;" />';
+					<input type="number" name="year" value="' . esc_attr((string) $year) . '" min="1000" max="9999" style="width: 80px;" />';
 			
             echo wp_kses_post(get_submit_button(__('Aggiorna', 'terzoconto-rendiconto-ets'), 'secondary', '', false));
 			
@@ -797,7 +800,16 @@ class TerzoConto_Admin {
             echo '</form>';
             echo '</div>';
 
-            $dati_modello = $this->report_service->get_dati_modello_d($year);
+            if (is_wp_error($dati_modello)) {
+                echo '<div class="notice notice-error"><p>' . esc_html($dati_modello->get_error_message()) . '</p>';
+                foreach ((array) $dati_modello->get_error_data() as $anno_bloccato) {
+                    $url = add_query_arg(['page' => 'terzoconto-categorie', 'anno' => (int) $anno_bloccato], admin_url('admin.php'));
+                    /* translators: %d: fiscal year. */
+                    echo '<p><a href="' . esc_url($url) . '">' . esc_html(sprintf(__('Verifica le classificazioni del %d', 'terzoconto-rendiconto-ets'), $anno_bloccato)) . '</a></p>';
+                }
+                echo '</div></div>';
+                return;
+            }
             $titoli_aree = [
                 'A' => 'A) ATTIVITÀ DI INTERESSE GENERALE',
                 'B' => 'B) ATTIVITÀ DIVERSE',
@@ -970,7 +982,7 @@ class TerzoConto_Admin {
         echo '</div>'; // Chiude wrap
     }
 
-    private function render_movimento_form(array $categorie, array $conti, array $raccolte, array $anagrafiche, ?array $movimento = null): void {
+    private function render_movimento_form(array $conti, array $raccolte, array $anagrafiche, ?array $movimento = null): void {
 
 		$is_edit = is_array($movimento);
 
@@ -996,8 +1008,9 @@ class TerzoConto_Admin {
 		echo '<div class="terzoconto-movimento-grid">';
 
 		// DATA
+        $data_movimento = $movimento['data_movimento'] ?? current_time('Y-m-d');
 		echo '<p><label>' . esc_html__('Data movimento', 'terzoconto-rendiconto-ets') . '</label><br />
-			<input type="date" name="data_movimento" required value="' . esc_attr((string) ($movimento['data_movimento'] ?? gmdate('Y-m-d'))) . '" /></p>';
+			<input type="date" name="data_movimento" required value="' . esc_attr((string) $data_movimento) . '" /></p>';
 
 		// IMPORTO
 		echo '<p><label>' . esc_html__('Importo', 'terzoconto-rendiconto-ets') . '</label><br />
@@ -1013,12 +1026,18 @@ class TerzoConto_Admin {
 
 		// CATEGORIA
 		$selected_categoria = (int) ($movimento['categoria_associazione_id'] ?? 0);
+        $anno_categoria = (int) substr($data_movimento, 0, 4);
+        $categorie = $this->get_opzioni_categorie($anno_categoria, $tipo, $selected_categoria);
 		echo '<p><label>' . esc_html__('Categoria', 'terzoconto-rendiconto-ets') . '</label><br />';
 		echo wp_kses(
-            $this->render_categoria_select_html($categorie, 'categoria_associazione_id', $selected_categoria, true),
+            $this->render_categoria_select_html(
+                $categorie,
+                'categoria_associazione_id', $selected_categoria, true, 'movimento'
+            ),
             $this->get_category_select_allowed_html()
         );
 		echo '</p>';
+        echo '<p class="description"><a href="' . esc_url(admin_url('admin.php?page=terzoconto-esercizi')) . '">' . esc_html__('Configura gli esercizi e le relative categorie', 'terzoconto-rendiconto-ets') . '</a></p>';
 
 		// CONTO
 		$selected_conto = (int) ($movimento['conto_id'] ?? 0);
@@ -1071,92 +1090,86 @@ class TerzoConto_Admin {
 		echo '</form><hr />';
 	}
 
-    private function get_categoria_optgroup_label(string $tipo, string $area): string {
-        $type_labels = [
-            'E' => __('Entrate', 'terzoconto-rendiconto-ets'),
-            'U' => __('Uscite', 'terzoconto-rendiconto-ets'),
-        ];
+    public function ajax_categorie_annuali(): void {
+        if (! $this->security->assert_manage_capability()) {
+            wp_send_json_error(null, 403);
+        }
+        check_ajax_referer('terzoconto_categorie_annuali', 'nonce');
 
-        $area_labels = [
-            'A' => __('Attività di interesse generale', 'terzoconto-rendiconto-ets'),
-            'B' => __('Attività diverse', 'terzoconto-rendiconto-ets'),
-            'C' => __('Attività raccolta fondi', 'terzoconto-rendiconto-ets'),
-            'D' => __('Attività finanziarie/patrimoniali', 'terzoconto-rendiconto-ets'),
-            'E' => __('Supporto generale', 'terzoconto-rendiconto-ets'),
-        ];
-
-        $type_label = $type_labels[$tipo] ?? __('Categorie', 'terzoconto-rendiconto-ets');
-        $area_label = $area_labels[$area] ?? __('Area non specificata', 'terzoconto-rendiconto-ets');
-
-        return sprintf('%s - %s (%s)', $type_label, $area_label, $area !== '' ? $area : '-');
+        $anno = TerzoConto_Admin_Esercizi::parse_year(wp_unslash($_GET['anno'] ?? ''));
+        $tipo = sanitize_key(wp_unslash($_GET['tipo'] ?? ''));
+        $corrente = (int) filter_var(wp_unslash($_GET['corrente'] ?? ''), FILTER_VALIDATE_INT);
+        wp_send_json_success($this->get_opzioni_categorie($anno, $tipo, $corrente));
     }
 
+    private function get_opzioni_categorie(int $anno, string $tipo, int $corrente = 0): array {
+        $versi = ['entrata' => 'E', 'uscita' => 'U'];
+        if ($anno < 1000 || $anno > 9999 || ! isset($versi[$tipo])) {
+            return [];
+        }
 
-	private function get_category_select_allowed_html(): array {
-		return [
-			'select'   => [
-				'name'     => [],
-				'required' => [],
-			],
-			'optgroup' => [
-				'label' => [],
-			],
-			'option'   => [
-				'value'    => [],
-				'selected' => [],
-			],
-		];
-	}
+        if (! isset($this->opzioni_categorie[$anno])) {
+            $esercizi = new TerzoConto_Esercizi_Repository();
+            $esercizio = $esercizi->get($anno);
+            if ($esercizio === null) {
+                $this->opzioni_categorie[$anno] = [];
+                return [];
+            }
+            $modalita = $esercizio['modalita'];
+            $righe = $this->categorie->get_mappature_annuali($anno);
+            $this->opzioni_categorie[$anno] = array_map(
+                static function (array $riga) use ($esercizi, $anno, $modalita): array {
+                    $valida = $riga['annuale_id'] !== null && $esercizi->livello_ammesso($anno, $modalita, $riga['annuale_livello']);
+                    return [
+                        'id' => (int) $riga['id'],
+                        'nome' => $riga['nome'],
+                        'tipo' => $valida ? $riga['annuale_tipo'] : '',
+                        'codice' => $valida ? $riga['annuale_tipo'] . $riga['annuale_codice'] : __('Classificazione annuale non valida', 'terzoconto-rendiconto-ets'),
+                        'attiva' => (int) $riga['attiva'],
+                    ];
+                },
+                $righe
+            );
+        }
 
-	private function render_categoria_select_html(array $categorie, string $name, int $selected = 0, bool $required = false): string {
+        return array_values(array_filter(
+            $this->opzioni_categorie[$anno],
+            static function (array $riga) use ($versi, $tipo, $corrente): bool {
+                return ($riga['attiva'] && $versi[$tipo] === $riga['tipo']) || $corrente === $riga['id'];
+            }
+        ));
+    }
 
-	    $html = '<select name="'.esc_attr($name).'" '.($required ? 'required' : '').'>';
-	
-	    $html .= '<option value="">' . esc_html__('-- categoria --', 'terzoconto-rendiconto-ets') . '</option>';
-	
-	    $grouped_categories = [];
-	
-	    foreach ($categorie as $cat) {
-	
-	        $group_label = $this->get_categoria_optgroup_label(
-	            (string) ($cat['modello_d_tipo'] ?? ''),
-	            (string) ($cat['modello_d_area'] ?? '')
-	        );
-	
-	        if (!isset($grouped_categories[$group_label])) {
-	            $grouped_categories[$group_label] = [];
-	        }
-	
-	        $grouped_categories[$group_label][] = $cat;
-	    }
-	
-	    foreach ($grouped_categories as $group_label => $group_categories) {
-	
-	        $html .= '<optgroup label="'.esc_attr($group_label).'">';
-	
-	        foreach ($group_categories as $cat) {
-	
-	            $category_code = trim((string) (($cat['modello_d_tipo'] ?? '') . ($cat['modello_d_codice'] ?? '')));
-	            $category_label = $category_code !== '' 
-	                ? $category_code . ' - ' . $cat['nome'] 
-	                : $cat['nome'];
-	
-	            $html .= '<option value="'.esc_attr($cat['id']).'" '.selected($selected, (int)$cat['id'], false).'>'
-	                .esc_html($category_label).
-	            '</option>';
-	        }
-	
-	        $html .= '</optgroup>';
-	    }
-	
-	    $html .= '</select>';
-	
-	    return $html;
-	}
+    private function get_category_select_allowed_html(): array {
+        return [
+            'select' => ['name' => true, 'required' => true, 'data-tc-category' => true, 'aria-label' => true],
+            'option' => ['value' => true, 'selected' => true],
+        ];
+    }
+
+    private function render_categoria_select_html(array $categorie, string $name, int $selected = 0, bool $required = false, string $context = ''): string {
+        $label = $context === 'bulk' ? __('Categoria per i movimenti selezionati', 'terzoconto-rendiconto-ets') : __('Seleziona categoria', 'terzoconto-rendiconto-ets');
+        $html = '<select name="' . esc_attr($name) . '" aria-label="' . esc_attr($label) . '" data-tc-category="' . esc_attr($context) . '"' . ($required ? ' required' : '') . '>';
+        $html .= '<option value="">' . esc_html($label) . '</option>';
+        foreach ($categorie as $categoria) {
+            $voce = $categoria['codice'] === '' ? $categoria['nome'] : $categoria['codice'] . ' — ' . $categoria['nome'];
+            $html .= '<option value="' . esc_attr((string) $categoria['id']) . '"' . selected($selected, (int) $categoria['id'], false) . '>' . esc_html($voce) . '</option>';
+        }
+        return $html . '</select>';
+    }
 
     private function render_movimenti_filters(string $stato_filter): void {
         echo '<form method="get" class="terzoconto-filter-form">';
         echo '<input type="hidden" name="page" value="terzoconto" />';
+        // phpcs:disable WordPress.Security.NonceVerification.Recommended -- Read-only ledger filters.
+        $anno = TerzoConto_Admin_Esercizi::parse_year(wp_unslash($_GET['anno'] ?? ''));
+        $categoria = (int) filter_var(wp_unslash($_GET['categoria'] ?? ''), FILTER_VALIDATE_INT);
+        // phpcs:enable WordPress.Security.NonceVerification.Recommended
+        if ($categoria > 0) {
+            echo '<input type="hidden" name="categoria" value="' . esc_attr((string) $categoria) . '" />';
+        }
+        echo '<label for="terzoconto-filtra-anno">' . esc_html__('Anno', 'terzoconto-rendiconto-ets') . '</label> ';
+        echo '<input type="number" id="terzoconto-filtra-anno" name="anno" min="1000" max="9999" value="' . esc_attr($anno ? (string) $anno : '') . '" /> ';
         wp_nonce_field(
 		    'terzoconto_filter_nonce',
 		    '_wpnonce',
@@ -1169,6 +1182,9 @@ class TerzoConto_Admin {
         echo '<option value="annullato"' . selected($stato_filter, 'annullato', false) . '>' . esc_html__('Annullato', 'terzoconto-rendiconto-ets') . '</option>';
         echo '</select> ';
         submit_button(__('Filtra', 'terzoconto-rendiconto-ets'), 'secondary', '', false);
+        if ($anno || $categoria || $stato_filter !== '') {
+            echo ' <a href="' . esc_url(admin_url('admin.php?page=terzoconto')) . '">' . esc_html__('Azzera filtri', 'terzoconto-rendiconto-ets') . '</a>';
+        }
         echo '</form>';
     }
 
