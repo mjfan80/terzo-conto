@@ -10,10 +10,6 @@ class TerzoConto_Admin_Validator {
         return $date instanceof DateTimeImmutable && $date->format('Y-m-d') === $value;
     }
 
-    public function is_valid_money(float $value): bool {
-        return $value > 0 && $value < 1000000000;
-    }
-
     public function is_valid_conto_name(string $name): bool {
         $len = function_exists('mb_strlen') ? mb_strlen($name) : strlen($name);
         return $len >= 2 && $len <= 120;

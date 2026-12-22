@@ -56,6 +56,24 @@ class TerzoConto_Categorie_Repository {
         ) ?: [];
     }
 
+    public function find_by_id(int $id): ?array {
+        global $wpdb;
+
+        $categoria = $wpdb->get_row($wpdb->prepare(
+            "SELECT ca.id, ca.modello_d_id, ca.attiva, md.id AS modello_d_esistente
+             FROM {$this->table_assoc} ca LEFT JOIN {$this->table_modeld} md ON md.id = ca.modello_d_id
+             WHERE ca.id = %d",
+            $id
+        ), ARRAY_A);
+        return is_array($categoria) ? $categoria : null;
+    }
+
+    public static function is_voce_modello_d(array $voce, ?int $id_globale = null): bool {
+        return ($id_globale === null || (int) $voce['id'] === $id_globale)
+            && $voce['livello'] === 'analitica' && (int) $voce['numero'] > 0
+            && in_array($voce['area'], ['A', 'B', 'C', 'D', 'E'], true);
+    }
+
     public function get_catalogo_ministeriale(string $modalita, bool $tutte_le_sottovoci = false): array {
         global $wpdb;
 
@@ -77,11 +95,25 @@ class TerzoConto_Categorie_Repository {
     }
 
     public function create_associazione(string $nome, int $modello_d_id, string $descrizione): bool {
-        global $wpdb;
-        return (bool) $wpdb->insert(
-            $this->table_assoc,
-            ['nome' => $nome, 'modello_d_id' => $modello_d_id, 'descrizione' => $descrizione, 'attiva' => 1],
-            ['%s', '%d', '%s', '%d']
-        );
+        $esercizi = new TerzoConto_Esercizi_Repository();
+
+        return $esercizi->in_transazione(function () use ($esercizi, $nome, $modello_d_id, $descrizione): bool {
+            global $wpdb;
+
+            $voce = $wpdb->get_row($wpdb->prepare(
+                "SELECT area, numero, livello FROM {$this->table_modeld} WHERE id = %d",
+                $modello_d_id
+            ), ARRAY_A);
+            if (! is_array($voce) || ! self::is_voce_modello_d($voce)) {
+                return false;
+            }
+
+            $creata = $wpdb->insert(
+                $this->table_assoc,
+                ['nome' => $nome, 'modello_d_id' => $modello_d_id, 'descrizione' => $descrizione, 'attiva' => 1],
+                ['%s', '%d', '%s', '%d']
+            );
+            return $creata === 1 && $esercizi->inizializza_categoria((int) $wpdb->insert_id);
+        }, true);
     }
 }

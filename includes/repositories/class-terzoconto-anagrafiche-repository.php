@@ -81,6 +81,15 @@ class TerzoConto_Anagrafiche_Repository {
         );
     }
 
+    public function exists(int $id): bool {
+        global $wpdb;
+
+        return (int) $wpdb->get_var($wpdb->prepare(
+            "SELECT 1 FROM {$this->table} WHERE id = %d",
+            $id
+        )) === 1;
+    }
+
     public function find_by_id(int $id): ?array {
         global $wpdb;
 

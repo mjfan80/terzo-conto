@@ -1,5 +1,7 @@
 # Roadmap del Progetto
 
+Le fasi del rendiconto per cassa sono descritte nella [roadmap del Modello E](MODELLO_E_DEVELOPMENT_PLAN.md).
+
 ## Versione 1.1.0 (In sviluppo)
 - **Hooks System:** Introduzione di filtri per permettere a plugin terzi di aggiungere provider CSV personalizzati.
 - **Dashboard Widget:** Grafico rapido entrate/uscite nella bacheca di WordPress.

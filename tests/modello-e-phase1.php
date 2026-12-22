@@ -185,19 +185,24 @@ WP_CLI::log('OK upgrade 1.1.0, ID e storico preservati, dati e HTML del D invari
 
 $id_macro = (int) $wpdb->get_var("SELECT id FROM {$catalogo} WHERE area = 'A' AND numero = 0 AND tipo = 'E'");
 $id_imposte = (int) $wpdb->get_var("SELECT id FROM {$catalogo} WHERE area = 'T' AND numero = 1 AND tipo = 'U'");
+$id_ea5 = $id_per_codice['EA5'];
+$categoria_ea5 = (int) $wpdb->get_var("SELECT id FROM {$categorie} WHERE modello_d_id = {$id_ea5}");
+$verifica($categoria_ea5 > 0, 'Categoria della fixture EA5 mancante.');
 $verifica(! $repo_esercizi->set_modalita(2025, 'semplificata'), 'Semplificata disponibile prima del 2026.');
 $verifica(! $repo_esercizi->create(2024, 'semplificata'), 'Creato un esercizio semplificato ante 2026.');
 $verifica(! $repo_esercizi->set_classificazione(2026, $categoria_id, $id_macro), 'Macrovoce accettata in analitica.');
 $verifica($repo_esercizi->set_modalita(2026, 'semplificata'), '2026 semplificato rifiutato.');
 $verifica($repo_esercizi->get_modalita_proposta(2027) === 'semplificata', 'Modalità precedente non proposta.');
 $verifica($repo_esercizi->create(2027, $repo_esercizi->get_modalita_proposta(2027)), 'Creazione esercizio fallita.');
-$verifica($repo_esercizi->get_classificazione(2027, $categoria_id) === null, 'Lettura annuale ripiega sul campo legacy.');
+$verifica((int) $repo_esercizi->get_classificazione(2027, $categoria_id)['id'] === $id_ea4_storico, 'Mappatura del nuovo esercizio non inizializzata.');
+$verifica($repo_esercizi->get_classificazione(2027, $categorie_orfane[20000]) === null, 'Un riferimento orfano ha prodotto una mappatura.');
 $verifica(! $repo_esercizi->set_classificazione(2027, 999999, $id_macro), 'Categoria inesistente accettata.');
 $verifica(! $repo_esercizi->set_classificazione(2027, $categoria_id, 999999), 'Voce inesistente accettata.');
 $verifica(! $repo_esercizi->set_classificazione(2028, $categoria_id, $id_macro), 'Esercizio inesistente accettato.');
 $verifica($repo_esercizi->set_classificazione(2027, $categoria_id, $id_imposte), 'Voce fiscale comune rifiutata.');
 $verifica($repo_esercizi->set_classificazione(2027, $categoria_id, $id_ea4_storico), 'Foglia D rifiutata in semplificata.');
-$verifica($repo_esercizi->set_classificazione(2026, $categoria_id, $id_macro), 'Macrovoce rifiutata in semplificata.');
+$verifica(! $repo_esercizi->set_classificazione(2026, $categoria_id, $id_macro), 'Macrovoce ammessa su una categoria con storico.');
+$verifica($repo_esercizi->set_classificazione(2026, $categoria_ea5, $id_macro), 'Macrovoce rifiutata per categoria senza movimenti.');
 $verifica(! $repo_esercizi->set_modalita(2026, 'analitica'), 'Conversione in analitica con una macrovoce.');
 $verifica((int) $repo_esercizi->get_classificazione(2025, $categoria_id)['id'] === $id_ea4_storico,
     'La scrittura annuale ha modificato un altro esercizio.');
@@ -220,13 +225,10 @@ $verifica_orfani();
 $verifica($leggi_categorie() === $categorie_storiche && $repo_movimenti->get_all() === $movimenti_prima,
     'La ripetizione ha modificato categorie o movimenti storici.');
 $verifica($render_d() === $html_prima, 'Classificazione annuale visibile prematuramente nel D esistente.');
-$verifica($repo_esercizi->set_classificazione(2026, $categoria_id, $id_ea4_storico)
+$verifica($repo_esercizi->set_classificazione(2026, $categoria_ea5, $id_ea5)
     && $repo_esercizi->set_modalita(2026, 'analitica'), 'Conversione con sole foglie rifiutata.');
 
 // Una voce ministeriale mancante può essere reinserita già dal seed storico.
-$id_ea5 = $id_per_codice['EA5'];
-$categoria_ea5 = (int) $wpdb->get_var("SELECT id FROM {$categorie} WHERE modello_d_id = {$id_ea5}");
-$verifica($categoria_ea5 > 0, 'Categoria della fixture EA5 mancante.');
 $esegui("DELETE FROM {$annuali} WHERE categoria_associazione_id = {$categoria_ea5}");
 $esegui("DELETE FROM {$catalogo} WHERE id = {$id_ea5}");
 $esegui("ALTER TABLE {$catalogo} AUTO_INCREMENT = 30000");

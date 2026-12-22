@@ -22,9 +22,11 @@ class TerzoConto_Raccolte_Repository {
         ) ?: [];
     }
 
-    public function find_by_id(int $id): ?array {
+    public function find_by_id(int $id, bool $blocca = false): ?array {
         global $wpdb;
-        $row = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$this->table} WHERE id = %d", $id), ARRAY_A);
+        $row = $blocca
+            ? $wpdb->get_row($wpdb->prepare("SELECT * FROM {$this->table} WHERE id = %d FOR UPDATE", $id), ARRAY_A)
+            : $wpdb->get_row($wpdb->prepare("SELECT * FROM {$this->table} WHERE id = %d", $id), ARRAY_A);
         return is_array($row) ? $row : null;
     }
 
@@ -86,15 +88,12 @@ class TerzoConto_Raccolte_Repository {
     public function delete(int $id): bool {
         global $wpdb;
 
-        if (! $this->can_delete($id)) {
-            return false;
-        }
-
-        return false !== $wpdb->delete(
-            $this->table,
-            ['id' => $id],
-            ['%d']
-        );
+        return 1 === $wpdb->query($wpdb->prepare(
+            "DELETE FROM {$this->table} WHERE id = %d
+             AND NOT EXISTS (SELECT 1 FROM {$this->movimenti_table} WHERE raccolta_fondi_id = %d)",
+            $id,
+            $id
+        ));
     }
 
     public function is_open(int $id): bool {

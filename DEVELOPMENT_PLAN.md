@@ -1,5 +1,7 @@
 # TerzoConto – Piano di sviluppo a commit logici
 
+L’evoluzione del rendiconto per cassa segue la [roadmap dedicata al Modello E](docs/MODELLO_E_DEVELOPMENT_PLAN.md).
+
 > Aggiornamento: schema `categorie_modello_d` riallineato al Modello D ETS con chiave logica `(area, numero, tipo)`, `tipo` ENUM (`E`,`U`) e seed completo delle voci ufficiali.
 
 ## Fase 1 — Definizione schema database

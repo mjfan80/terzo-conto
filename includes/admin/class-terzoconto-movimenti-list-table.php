@@ -81,7 +81,7 @@ class TerzoConto_Movimenti_List_Table extends WP_List_Table {
     protected function column_id($item) {
 		$actions = [];
 
-		// 1. MODIFICA (Sempre visibile, così puoi ripristinare un movimento annullato!)
+		// 1. MODIFICA (disponibile anche per i movimenti annullati)
         $edit_url = add_query_arg(
             [
                 'page' => 'terzoconto',
@@ -107,7 +107,7 @@ class TerzoConto_Movimenti_List_Table extends WP_List_Table {
 							'terzoconto_action' => 'annulla_movimento',
 							'id' => absint($item['id'] ?? 0),
 						], admin_url('admin.php')),
-						'terzoconto_action_nonce'
+						'terzoconto_annulla_movimento_' . absint($item['id'] ?? 0)
 					)
 				),
                 esc_js(__('Confermi di voler annullare questo movimento?', 'terzoconto-rendiconto-ets')),

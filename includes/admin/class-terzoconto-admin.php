@@ -82,20 +82,8 @@ class TerzoConto_Admin {
 		    return;
 		}
 
-        // Verifica di sicurezza differenziata in base all'azione
-        if ($action === 'bulk_update_movimenti') {
-            check_admin_referer('terzoconto_action_nonce', 'tc_bulk_nonce');
-        } elseif ($action === 'annulla_movimento') {
-            if (isset($_GET['terzoconto_action']) && ! isset($_POST['terzoconto_action'])) {
-                $nonce = sanitize_text_field(wp_unslash($_GET['_wpnonce'] ?? ''));
-                if (! wp_verify_nonce($nonce, 'terzoconto_action_nonce')) {
-                    return;
-                }
-            } else {
-                check_admin_referer('terzoconto_action_nonce');
-            }
-		} else {
-            // Azioni standard POST (inserimento movimento, creazione conto, ecc...)
+        // Questi handler verificano il proprio nonce prima di elaborare i dati.
+        if (! in_array($action, ['add_movimento', 'update_movimento', 'annulla_movimento', 'bulk_update_movimenti', 'import_commit'], true)) {
             check_admin_referer('terzoconto_action_nonce');
         }
 
@@ -222,7 +210,7 @@ class TerzoConto_Admin {
 		echo '<select name="bulk_conto_id">';
 		echo '<option value="">' . esc_html__('-- Conto (opzionale) --', 'terzoconto-rendiconto-ets') . '</option>';
 		foreach ($conti as $conto) {
-			echo '<option value="'.esc_attr($conto['id']).'">'.esc_html($conto['nome']).'</option>';
+			echo '<option value="' . esc_attr($conto['id']) . '">' . esc_html($conto['nome']) . '</option>';
 		}
 		echo '</select> ';
 
@@ -696,7 +684,7 @@ class TerzoConto_Admin {
 					$this->render_categoria_select_html(
 						$categorie,
 						'rows[' . esc_attr($i) . '][categoria_id]',
-						0,
+						(int) ($row['categoria_associazione_id'] ?? 0),
 						true
 					),
 					$this->get_category_select_allowed_html()
@@ -706,7 +694,7 @@ class TerzoConto_Admin {
 				echo '<option value="">' . esc_html__('-- conto --', 'terzoconto-rendiconto-ets') . '</option>';
 
 				foreach ($conti as $conto) {
-					echo '<option value="'.esc_attr($conto['id']).'">'.esc_html($conto['nome']).'</option>';
+					echo '<option value="' . esc_attr($conto['id']) . '"' . selected((int) ($row['conto_id'] ?? 0), (int) $conto['id'], false) . '>' . esc_html($conto['nome']) . '</option>';
 				}
 
 				echo '</select></td>';
@@ -716,40 +704,47 @@ class TerzoConto_Admin {
 				if ($is_dupe) $status[] = __('Duplicato', 'terzoconto-rendiconto-ets');
 				if (! $status) $status[] = __('OK', 'terzoconto-rendiconto-ets');
 
-				echo '<td>' . esc_html(implode(' | ', $status)) . '</td>';
+				echo '<td>' . esc_html(implode(' | ', $status));
+				echo '<br><label><input type="checkbox" name="rows[' . esc_attr($i) . '][conferma_duplicato]" value="1"> ';
+				echo esc_html__('Importa anche se duplicato', 'terzoconto-rendiconto-ets') . '</label></td>';
 
 				echo '</tr>';
 			}
 
 			echo '</tbody></table>';
 
+			echo '<input type="hidden" name="import_rows_complete" value="1" />';
 			submit_button(__('Importa tutto', 'terzoconto-rendiconto-ets'));
 
 			echo '</form>';
 
-			echo '<h3>' . esc_html__('Importa righe valide', 'terzoconto-rendiconto-ets') . '</h3>';
+			if ($valid_rows !== [] && isset($preview['id'])) {
+				echo '<h3>' . esc_html__('Importa righe valide', 'terzoconto-rendiconto-ets') . '</h3>';
 
-			echo '<form method="post">';
-			wp_nonce_field('terzoconto_action_nonce');
-			echo '<input type="hidden" name="terzoconto_action" value="import_commit" />';
-			
-			echo '<p><select name="categoria_associazione_id" required>';
-			echo '<option value="0">' . esc_html__('Seleziona categoria', 'terzoconto-rendiconto-ets') . '</option>';
-			foreach ($categorie as $categoria) {
-			    echo '<option value="' . esc_attr($categoria['id']) . '">' . esc_html($categoria['nome']) . '</option>';
+				echo '<form method="post">';
+				wp_nonce_field('terzoconto_action_nonce');
+				echo '<input type="hidden" name="terzoconto_action" value="import_commit" />';
+				echo '<input type="hidden" name="import_valid_rows" value="1" />';
+				echo '<input type="hidden" name="import_preview_id" value="' . esc_attr($preview['id']) . '" />';
+
+				echo '<p><select name="categoria_associazione_id" required>';
+				echo '<option value="0">' . esc_html__('Seleziona categoria', 'terzoconto-rendiconto-ets') . '</option>';
+				foreach ($categorie as $categoria) {
+				    echo '<option value="' . esc_attr($categoria['id']) . '">' . esc_html($categoria['nome']) . '</option>';
+				}
+				echo '</select></p>';
+
+				echo '<p><select name="conto_id" required>';
+				echo '<option value="0">' . esc_html__('Seleziona conto', 'terzoconto-rendiconto-ets') . '</option>';
+				foreach ($conti as $conto) {
+				    echo '<option value="' . esc_attr($conto['id']) . '">' . esc_html($conto['nome']) . '</option>';
+				}
+				echo '</select></p>';
+
+				submit_button(__('Importa righe valide', 'terzoconto-rendiconto-ets'));
+
+				echo '</form>';
 			}
-			echo '</select></p>';
-			
-			echo '<p><select name="conto_id" required>';
-			echo '<option value="0">' . esc_html__('Seleziona conto', 'terzoconto-rendiconto-ets') . '</option>';
-			foreach ($conti as $conto) {
-			    echo '<option value="' . esc_attr($conto['id']) . '">' . esc_html($conto['nome']) . '</option>';
-			}
-			echo '</select></p>';
-			
-			submit_button(__('Importa righe valide', 'terzoconto-rendiconto-ets'));
-			
-			echo '</form>';
 		}
 
 		echo '</div>';
@@ -1069,13 +1064,6 @@ class TerzoConto_Admin {
 		echo '<p><label>' . esc_html__('Descrizione', 'terzoconto-rendiconto-ets') . '</label><br />
 			<input type="text" name="descrizione" value="' . esc_attr((string) ($movimento['descrizione'] ?? '')) . '" /></p>';
 			
-		$stato_selezionato = $movimento['stato'] ?? 'attivo';
-		echo '<p><label>' . esc_html__('Stato del Movimento', 'terzoconto-rendiconto-ets') . '</label><br />
-			<select name="stato">
-				<option value="attivo"' . selected($stato_selezionato, 'attivo', false) . '>' . esc_html__('Attivo', 'terzoconto-rendiconto-ets') . '</option>
-				<option value="annullato"' . selected($stato_selezionato, 'annullato', false) . '>' . esc_html__('Annullato', 'terzoconto-rendiconto-ets') . '</option>
-			</select></p>';
-
 		echo '</div>';
 
 		submit_button($is_edit ? __('Aggiorna movimento', 'terzoconto-rendiconto-ets') : __('Aggiungi movimento', 'terzoconto-rendiconto-ets'));
@@ -1184,28 +1172,13 @@ class TerzoConto_Admin {
         echo '</form>';
     }
 
-    private function sanitize_movimento_data(array $source): array {
-        $tipo = sanitize_text_field(wp_unslash($source['tipo'] ?? 'entrata'));
-        if (! in_array($tipo, ['entrata', 'uscita'], true)) {
-            $tipo = 'entrata';
+    private function read_movimento_fields(array $source): array {
+        $fields = [];
+        foreach (['data_movimento', 'importo', 'tipo', 'categoria_associazione_id', 'conto_id', 'raccolta_fondi_id', 'anagrafica_id', 'descrizione'] as $field) {
+            $value = $source[$field] ?? '';
+            $fields[$field] = is_scalar($value) ? sanitize_text_field((string) $value) : '-1';
         }
-		
-		$stato = sanitize_text_field(wp_unslash($source['stato'] ?? 'attivo'));
-        if (! in_array($stato, ['attivo', 'annullato'], true)) {
-            $stato = 'attivo';
-        }
-
-        return [
-            'data_movimento' => sanitize_text_field(wp_unslash($source['data_movimento'] ?? '')),
-            'importo' => (float) str_replace(',', '.', (string) wp_unslash($source['importo'] ?? '0')),
-            'tipo' => $tipo,
-			'stato' => $stato,
-            'categoria_associazione_id' => absint(wp_unslash($source['categoria_associazione_id'] ?? 0)),
-            'conto_id' => absint(wp_unslash($source['conto_id'] ?? 0)),
-            'raccolta_fondi_id' => absint(wp_unslash($source['raccolta_fondi_id'] ?? 0)),
-            'anagrafica_id' => absint(wp_unslash($source['anagrafica_id'] ?? 0)),
-            'descrizione' => sanitize_text_field(wp_unslash($source['descrizione'] ?? '')),
-        ];
+        return $fields;
     }
 
     private function get_movimento_stato_filter(): string {
@@ -1277,10 +1250,11 @@ class TerzoConto_Admin {
 		$duplicates = $this->import_service->detect_duplicates($rows, $this->movimenti->get_all());
 
 		set_transient($this->get_import_preview_transient_key(), [
+			'id' => wp_generate_uuid4(),
 			'rows' => $rows,
 			'valid_rows' => $valid_rows,
 			'duplicates' => $duplicates,
-		]);
+		], 15 * MINUTE_IN_SECONDS);
 
 		add_settings_error('terzoconto', 'import_ok', __('Anteprima generata', 'terzoconto-rendiconto-ets'), 'updated');
 	}
@@ -1290,67 +1264,72 @@ class TerzoConto_Admin {
             return;
         }
 
+        check_admin_referer('terzoconto_action_nonce');
 
-		if (! current_user_can('manage_options')) {
-			return;
-		}
-
-		$rows = $_POST['rows'] ?? [];
-        if (! is_array($rows)) {
-            $rows = [];
+        $submitted = [];
+        if (sanitize_text_field(wp_unslash($_POST['import_valid_rows'] ?? '')) === '1') {
+            $preview = get_transient($this->get_import_preview_transient_key());
+            $preview_id = sanitize_text_field(wp_unslash($_POST['import_preview_id'] ?? ''));
+            if ($preview_id === '' || ($preview['id'] ?? '') !== $preview_id) {
+                add_settings_error('terzoconto', 'import_preview_changed', __('L’anteprima è cambiata o è scaduta. Ricarica il CSV oppure usa l’anteprima corrente.', 'terzoconto-rendiconto-ets'), 'error');
+                return;
+            }
+            foreach ($preview['rows'] as $indice => $row) {
+                if (empty($row['errors'])) {
+                    $row['categoria_id'] = sanitize_text_field(wp_unslash($_POST['categoria_associazione_id'] ?? ''));
+                    $row['conto_id'] = sanitize_text_field(wp_unslash($_POST['conto_id'] ?? ''));
+                    $submitted[$indice] = $row;
+                }
+            }
+        } elseif (sanitize_text_field(wp_unslash($_POST['import_rows_complete'] ?? '')) === '1') {
+            // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- read_movimento_fields() sanitizes each accepted field below.
+            $submitted = isset($_POST['rows']) && is_array($_POST['rows']) ? wp_unslash($_POST['rows']) : [];
+        } else {
+            add_settings_error('terzoconto', 'import_incomplete', __('Invio incompleto. Ricarica il CSV in gruppi di righe più piccoli.', 'terzoconto-rendiconto-ets'), 'error');
+            return;
         }
 
-		if (empty($rows)) {
-			add_settings_error('terzoconto', 'import_no_data', __('Nessun dato da importare', 'terzoconto-rendiconto-ets'), 'error');
-			return;
-		}
+        if ($submitted === []) {
+            add_settings_error('terzoconto', 'import_no_data', __('Nessun dato da importare.', 'terzoconto-rendiconto-ets'), 'error');
+            return;
+        }
 
-		$imported = 0;
+        $rows = [];
+        foreach ($submitted as $indice => $row) {
+            $row = is_array($row) ? $row : [];
+            $row['categoria_associazione_id'] = $row['categoria_id'] ?? '';
+            $rows[$indice] = $this->read_movimento_fields($row);
+            $rows[$indice]['conferma_duplicato'] = ($row['conferma_duplicato'] ?? '') === '1';
+        }
 
-		foreach ($rows as $row) {
-
-			// salta righe senza categoria
-			if (empty($row['categoria_id'])) {
-				continue;
-			}
-
-            $data_movimento = sanitize_text_field(wp_unslash($row['data_movimento'] ?? ''));
-            $importo = (float) str_replace(',', '.', (string) wp_unslash($row['importo'] ?? '0'));
-            $tipo = sanitize_text_field(wp_unslash($row['tipo'] ?? ''));
-            $categoria_id = absint(wp_unslash($row['categoria_id'] ?? 0));
-            $conto_id = absint(wp_unslash($row['conto_id'] ?? 0));
-            $descrizione = sanitize_text_field(wp_unslash($row['descrizione'] ?? ''));
-
-            if (! $this->validator->is_valid_date($data_movimento)) {
-                continue;
+        $result = $this->movimenti_service->import_rows($rows);
+        $da_riprovare = [];
+        $duplicates = [];
+        foreach ($result['errori'] as $indice => $error) {
+            $row = $rows[$indice];
+            unset($row['conferma_duplicato']);
+            $row['errors'] = $error->get_error_messages();
+            if (in_array('duplicato', $error->get_error_codes(), true)) {
+                $duplicates[] = count($da_riprovare);
             }
+            $da_riprovare[] = $row;
+        }
 
-            if (! $this->validator->is_valid_money($importo)) {
-                continue;
-            }
+        if ($da_riprovare === []) {
+            delete_transient($this->get_import_preview_transient_key());
+        } else {
+            set_transient($this->get_import_preview_transient_key(), [
+                'rows' => $da_riprovare,
+                'valid_rows' => [],
+                'duplicates' => $duplicates,
+            ], 15 * MINUTE_IN_SECONDS);
+        }
 
-            if (! in_array($tipo, ['entrata', 'uscita'], true) || $categoria_id <= 0 || $conto_id <= 0) {
-                continue;
-            }
-
-			$this->movimenti->create([
-				'data_movimento' => $data_movimento,
-				'importo' => $importo,
-				'tipo' => $tipo,
-				'categoria_associazione_id' => $categoria_id,
-				'conto_id' => $conto_id,
-				'raccolta_fondi_id' => 0,
-				'anagrafica_id' => 0,
-				'descrizione' => $descrizione,
-			]);
-
-			$imported++;
-		}
-
-		delete_transient($this->get_import_preview_transient_key());
-		/* translators: %d = number of imported movements */
-		add_settings_error('terzoconto', 'import_done', esc_html(sprintf(__('Import completato: %d movimenti', 'terzoconto-rendiconto-ets'), $imported)), 'updated');
-	}
+        /* translators: 1: saved movements, 2: failed rows. */
+        $message = sprintf(__('Importazione CSV: %1$d salvati, %2$d non salvati.', 'terzoconto-rendiconto-ets'), $result['salvati'], count($result['errori']));
+        $type = $result['errori'] === [] ? 'success' : ($result['salvati'] > 0 ? 'warning' : 'error');
+        add_settings_error('terzoconto', 'import_done', esc_html($message), $type);
+    }
 
     private function get_import_preview_transient_key(): string {
 		return 'terzoconto_import_preview_' . get_current_user_id();
@@ -1625,13 +1604,14 @@ class TerzoConto_Admin {
             return;
         }
 
-		$data = $this->sanitize_movimento_data($_POST);
+		check_admin_referer('terzoconto_action_nonce');
+		$data = $this->read_movimento_fields(wp_unslash($_POST));
 		$this->submitted_movimento = $data;
 
 		$result = $this->movimenti_service->create($data);
 
 		if (is_wp_error($result)) {
-			add_settings_error('terzoconto', 'create_error', $result->get_error_message(), 'error');
+			add_settings_error('terzoconto', 'create_error', esc_html(implode(' ', $result->get_error_messages())), 'error');
 			return;
 		}
 
@@ -1644,15 +1624,16 @@ class TerzoConto_Admin {
             return;
         }
 
-		$id = absint(wp_unslash($_POST['id'] ?? 0));
+		check_admin_referer('terzoconto_action_nonce');
+		$id = (int) filter_var(wp_unslash($_POST['id'] ?? ''), FILTER_VALIDATE_INT);
 
-		$data = $this->sanitize_movimento_data($_POST);
-		$this->submitted_movimento = $data;
+		$data = $this->read_movimento_fields(wp_unslash($_POST));
+		$this->submitted_movimento = $data + ['id' => $id];
 
 		$result = $this->movimenti_service->update($id, $data);
 
 		if (is_wp_error($result)) {
-			add_settings_error('terzoconto', 'update_error', $result->get_error_message(), 'error');
+			add_settings_error('terzoconto', 'update_error', esc_html(implode(' ', $result->get_error_messages())), 'error');
 			return;
 		}
 
@@ -1660,164 +1641,75 @@ class TerzoConto_Admin {
 		exit;
 	}
 	
-	private function handle_annulla_movimento(): void {
-		if (! $this->security->assert_manage_capability()) {
-            return;
-        }
-
-		$id = absint(wp_unslash($_GET['id'] ?? 0));
-
-		if ($id <= 0) {
-			return;
-		}
-
-		$this->movimenti->mark_annullato($id);
-
-		wp_safe_redirect(admin_url('admin.php?page=terzoconto&tc_movimento_status=annullato'));
-		exit;
-	}
-	
-	private function handle_bulk_update_movimenti(): void {
-        global $wpdb;
+    private function handle_annulla_movimento(): void {
         if (! $this->security->assert_manage_capability()) {
             return;
         }
 
-        // Acquisizione e pulizia degli ID (Nessun controllo nonce qui, è già stato fatto!)
-        $ids = wp_unslash($_POST['movimento_ids'] ?? []);
-        if (empty($ids) || !is_array($ids)) {
+        $id = (int) filter_var(wp_unslash($_GET['id'] ?? ''), FILTER_VALIDATE_INT);
+        check_admin_referer('terzoconto_annulla_movimento_' . $id);
+        if ($id <= 0 || ! $this->movimenti->mark_annullato($id)) {
+            add_settings_error('terzoconto', 'annulla_error', __('Impossibile annullare il movimento selezionato.', 'terzoconto-rendiconto-ets'), 'error');
+            return;
+        }
+
+        wp_safe_redirect(admin_url('admin.php?page=terzoconto&tc_movimento_status=annullato'));
+        exit;
+    }
+
+    private function handle_bulk_update_movimenti(): void {
+        if (! $this->security->assert_manage_capability()) {
+            return;
+        }
+
+        check_admin_referer('terzoconto_action_nonce', 'tc_bulk_nonce');
+
+        $ids = isset($_POST['movimento_ids']) && is_array($_POST['movimento_ids'])
+            ? filter_var_array(wp_unslash($_POST['movimento_ids']), FILTER_VALIDATE_INT)
+            : [];
+        $ids = array_filter($ids ?: [], static function ($id): bool {
+            return $id > 0;
+        });
+        if ($ids === []) {
             wp_safe_redirect(admin_url('admin.php?page=terzoconto&tc_bulk=no_ids'));
             exit;
         }
 
-        $clean_ids = [];
-        foreach ($ids as $id) {
-            $id = (int) $id;
-            if ($id > 0) {
-                $clean_ids[] = $id;
+        $fields = [];
+        $mapping = [
+            'bulk_categoria_id' => 'categoria_associazione_id',
+            'bulk_conto_id' => 'conto_id',
+            'bulk_raccolta_id' => 'raccolta_fondi_id',
+            'bulk_anagrafica_id' => 'anagrafica_id',
+        ];
+        foreach ($mapping as $source => $field) {
+            $value = sanitize_text_field(wp_unslash($_POST[$source] ?? ''));
+            if ($value !== '' && $value !== '0') {
+                $fields[$field] = $value;
             }
         }
-
-        if (empty($clean_ids)) {
-            wp_safe_redirect(admin_url('admin.php?page=terzoconto&tc_bulk=no_ids'));
-            exit;
-        }
-
-        // 3. Acquisizione dei campi da modificare
-        $fields = [];
-        if (! empty($_POST['bulk_categoria_id'])) {
-            $fields['categoria_associazione_id'] = absint(wp_unslash($_POST['bulk_categoria_id']));
-        }
-        if (! empty($_POST['bulk_conto_id'])) {
-            $fields['conto_id'] = absint(wp_unslash($_POST['bulk_conto_id']));
-        }
-        if (! empty($_POST['bulk_raccolta_id'])) {
-            $fields['raccolta_fondi_id'] = absint(wp_unslash($_POST['bulk_raccolta_id']));
-        }
-        if (! empty($_POST['bulk_anagrafica_id'])) {
-            $fields['anagrafica_id'] = absint(wp_unslash($_POST['bulk_anagrafica_id']));
-        }
-
-        if (empty($fields)) {
+        if ($fields === []) {
             wp_safe_redirect(admin_url('admin.php?page=terzoconto&tc_bulk=no_fields'));
             exit;
         }
 
-        // 4. Preparazione della Query
-        $table = $wpdb->prefix . 'terzoconto_movimenti';
-        
-        // Aggiungiamo la data di aggiornamento
-        $fields['updated_at'] = current_time('mysql');
-
-		$set_parts = [];
-		$set_values = [];
-
-		if (isset($fields['categoria_associazione_id'])) {
-			$set_parts[] = 'categoria_associazione_id = %d';
-			$set_values[] = (int) $fields['categoria_associazione_id'];
-		}
-
-		if (isset($fields['conto_id'])) {
-			$set_parts[] = 'conto_id = %d';
-			$set_values[] = (int) $fields['conto_id'];
-		}
-
-		if (isset($fields['raccolta_fondi_id'])) {
-			$set_parts[] = 'raccolta_fondi_id = %d';
-			$set_values[] = (int) $fields['raccolta_fondi_id'];
-		}
-
-		if (isset($fields['anagrafica_id'])) {
-			$set_parts[] = 'anagrafica_id = %d';
-			$set_values[] = (int) $fields['anagrafica_id'];
-		}
-
-		$set_parts[] = 'updated_at = %s';
-		$set_values[] = (string) current_time('mysql');
-
-		$table = esc_sql($table);
-		$ids_placeholders = implode(',', array_fill(0, count($clean_ids), '%d'));
-
-		$query = "UPDATE {$table} SET ";
-		$params = [];
-
-		if (isset($fields['categoria_associazione_id'])) {
-			$query .= 'categoria_associazione_id = %d, ';
-			$params[] = (int) $fields['categoria_associazione_id'];
-		}
-
-		if (isset($fields['conto_id'])) {
-			$query .= 'conto_id = %d, ';
-			$params[] = (int) $fields['conto_id'];
-		}
-
-		if (isset($fields['raccolta_fondi_id'])) {
-			$query .= 'raccolta_fondi_id = %d, ';
-			$params[] = (int) $fields['raccolta_fondi_id'];
-		}
-
-		if (isset($fields['anagrafica_id'])) {
-			$query .= 'anagrafica_id = %d, ';
-			$params[] = (int) $fields['anagrafica_id'];
-		}
-
-		$query .= 'updated_at = %s ';
-		$params[] = (string) current_time('mysql');
-
-		$query .= "WHERE id IN ($ids_placeholders)";
-
-		$params = array_merge($params, $clean_ids);
-		
-		
-		/*
-		 * phpcs:disable WordPress.DB.PreparedSQL.NotPrepared
-		 * phpcs:disable PluginCheck.Security.DirectDB.UnescapedDBParameter
-		 */
-		$updated = $wpdb->query(
-			$wpdb->prepare(
-				$query,
-				...$params
-			)
-		);
-		/* phpcs:enable */
-		
-        // Trappola per errori MySQL
-        if ($updated === false) {
-            add_settings_error(
-                'terzoconto',
-                'bulk_update_error',
-                __('Operazione non riuscita. Riprova più tardi.', 'terzoconto-rendiconto-ets'),
-                'error'
-            );
-            wp_safe_redirect(admin_url('admin.php?page=terzoconto'));
+        $result = $this->movimenti_service->update_bulk($ids, $fields);
+        if ($result['errori'] === []) {
+            wp_safe_redirect(admin_url('admin.php?page=terzoconto&tc_bulk=done&updated=' . $result['salvati']));
             exit;
         }
 
-        // 6. Redirect finale
-        wp_safe_redirect(admin_url('admin.php?page=terzoconto&tc_bulk=done&updated=' . (int)$updated));
-        exit;
+        /* translators: 1: saved movements, 2: failed movements. */
+        $message = sprintf(__('Modifica massiva: %1$d salvati, %2$d non salvati.', 'terzoconto-rendiconto-ets'), $result['salvati'], count($result['errori']));
+        $type = $result['salvati'] > 0 ? 'warning' : 'error';
+        add_settings_error('terzoconto', 'bulk_result', esc_html($message), $type);
+        foreach ($result['errori'] as $id => $error) {
+            /* translators: 1: movement ID, 2: error message. */
+            $message = sprintf(__('Movimento %1$d: %2$s', 'terzoconto-rendiconto-ets'), $id, implode(' ', $error->get_error_messages()));
+            add_settings_error('terzoconto', 'bulk_error_' . $id, esc_html($message), 'error');
+        }
     }
-	
+
 	private function render_support_box(): void{
 		?>
 		<div class="terzoconto-support-box">
