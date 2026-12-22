@@ -430,6 +430,7 @@ class TerzoConto_Installer {
         $movimenti = $wpdb->prefix . 'terzoconto_movimenti';
         $esercizi = $wpdb->prefix . 'terzoconto_esercizi';
         $annuali = $wpdb->prefix . 'terzoconto_classificazioni_annuali';
+        $nuovi_id = self::get_available_catalog_ids( $catalogo );
 
         $gestione = [
             'A' => [
@@ -456,10 +457,9 @@ class TerzoConto_Installer {
 
         foreach ($gestione as $area => $tipi) {
             foreach ($tipi as $tipo => [$ultimo_numero, $nome]) {
-                self::upsert_voce_ministeriale($catalogo, $area, 0, $tipo, $nome, 'macrovoce');
-                $parent_id = self::get_id_macrovoce($catalogo, $area, $tipo);
+                $parent_id = self::upsert_voce_ministeriale( $catalogo, $nuovi_id, $area, 0, $tipo, $nome, 0, 'macrovoce' );
                 self::query_or_fail($wpdb->prepare(
-                    "UPDATE {$catalogo} SET parent_id = %d,
+                    "UPDATE {$catalogo} SET parent_id = %s,
                         mostra_in_semplificata = CASE
                             WHEN area = 'A' AND tipo = 'E' AND numero IN (4, 5) THEN 1
                             WHEN area = 'C' AND numero = 2 THEN 1
@@ -492,15 +492,22 @@ class TerzoConto_Installer {
         ];
 
         foreach ($patrimonio as $tipo => $voci) {
-            self::upsert_voce_ministeriale($catalogo, 'F', 0, $tipo, $voci[0], 'macrovoce');
-            $parent_id = self::get_id_macrovoce($catalogo, 'F', $tipo);
+            $parent_id = self::upsert_voce_ministeriale( $catalogo, $nuovi_id, 'F', 0, $tipo, $voci[0], 0, 'macrovoce' );
             foreach (array_slice($voci, 1, null, true) as $numero => $nome) {
-                self::upsert_voce_ministeriale($catalogo, 'F', $numero, $tipo, $nome, 'analitica', $parent_id);
+                self::upsert_voce_ministeriale( $catalogo, $nuovi_id, 'F', $numero, $tipo, $nome, $numero, 'analitica', $parent_id );
             }
         }
 
-        self::upsert_voce_ministeriale($catalogo, 'T', 1, 'U', __('Imposte della gestione', 'terzoconto-rendiconto-ets'), 'comune');
-        self::upsert_voce_ministeriale($catalogo, 'T', 2, 'U', __('Imposte su investimenti, disinvestimenti e finanziamenti', 'terzoconto-rendiconto-ets'), 'comune');
+        self::upsert_voce_ministeriale(
+            $catalogo, $nuovi_id, 'T', 1, 'U',
+            __( 'Imposte della gestione', 'terzoconto-rendiconto-ets' ),
+            1, 'comune'
+        );
+        self::upsert_voce_ministeriale(
+            $catalogo, $nuovi_id, 'T', 2, 'U',
+            __( 'Imposte su investimenti, disinvestimenti e finanziamenti', 'terzoconto-rendiconto-ets' ),
+            2, 'comune'
+        );
 
         self::query_or_fail(
             "INSERT INTO {$esercizi} (anno, modalita)
@@ -520,43 +527,92 @@ class TerzoConto_Installer {
 
     private static function upsert_voce_ministeriale(
         string $table,
+        Generator $nuovi_id,
         string $area,
         int $numero,
         string $tipo,
         string $nome,
-        string $livello,
-        int $parent_id = 0
-    ): void {
+        int $ordinamento,
+        ?string $livello = null,
+        ?string $parent_id = null
+    ): string {
         global $wpdb;
 
-        self::query_or_fail($wpdb->prepare(
-            "INSERT INTO {$table} (area, numero, tipo, codice, nome, livello, parent_id, ordinamento)
-             VALUES (%s, %d, %s, %s, %s, %s, NULLIF(%d, 0), %d)
-             ON DUPLICATE KEY UPDATE livello = VALUES(livello), parent_id = VALUES(parent_id)",
-            $area,
-            $numero,
-            $tipo,
-            $area . $numero,
-            $nome,
-            $livello,
-            $parent_id,
-            $numero
-        ));
-    }
-
-    private static function get_id_macrovoce(string $table, string $area, string $tipo): int {
-        global $wpdb;
-
-        $id = (int) $wpdb->get_var($wpdb->prepare(
-            "SELECT id FROM {$table} WHERE area = %s AND numero = 0 AND tipo = %s",
-            $area,
-            $tipo
-        ));
-        if ($id <= 0) {
-            throw new RuntimeException('TerzoConto could not resolve the parent catalogue entry.');
+        // Il nome della tabella proviene dall'installer e usa il prefisso di WordPress.
+        $id = $wpdb->get_var(
+            $wpdb->prepare(
+                "SELECT id FROM {$table} WHERE area = %s AND numero = %d AND tipo = %s",
+                $area,
+                $numero,
+                $tipo
+            )
+        );
+        if ( '' !== $wpdb->last_error ) {
+            throw new RuntimeException( $wpdb->last_error );
         }
 
-        return $id;
+        if ( null !== $id ) {
+            if ( null !== $livello ) {
+                $aggiornata = $wpdb->update(
+                    $table,
+                    array(
+                        'livello'   => $livello,
+                        'parent_id' => $parent_id,
+                    ),
+                    array( 'id' => $id ),
+                    array( '%s', '%s' ),
+                    array( '%s' )
+                );
+                if ( false === $aggiornata ) {
+                    throw new RuntimeException( $wpdb->last_error );
+                }
+            }
+            return (string) $id;
+        }
+
+        $id = $nuovi_id->current();
+        $nuovi_id->next();
+        $inserita = $wpdb->insert(
+            $table,
+            array(
+                'id'          => $id,
+                'area'        => $area,
+                'numero'      => $numero,
+                'tipo'        => $tipo,
+                'codice'      => $area . $numero,
+                'nome'        => $nome,
+                'ordinamento' => $ordinamento,
+                'livello'     => $livello ?? 'analitica',
+                'parent_id'   => $parent_id,
+            ),
+            array( '%d', '%s', '%d', '%s', '%s', '%s', '%d', '%s', '%s' )
+        );
+        if ( false === $inserita ) {
+            throw new RuntimeException( $wpdb->last_error );
+        }
+        return (string) $id;
+    }
+
+    private static function get_available_catalog_ids( string $catalogo ): Generator {
+        global $wpdb;
+
+        $categorie = $wpdb->prefix . 'terzoconto_categorie_associazione';
+        $id_riservati = $wpdb->get_col(
+            "SELECT id FROM {$catalogo}
+             UNION
+             SELECT modello_d_id FROM {$categorie}"
+        );
+        if ( '' !== $wpdb->last_error ) {
+            throw new RuntimeException( $wpdb->last_error );
+        }
+
+        // Anche un riferimento orfano riserva il suo ID senza creare una voce di catalogo.
+        $riservati = array_fill_keys( $id_riservati, true );
+        for ( $id = 1; ; $id++ ) {
+            if ( ! isset( $riservati[ $id ] ) ) {
+                yield $id;
+            }
+        }
     }
 
     private static function query_or_fail(string $sql): void {
@@ -573,6 +629,7 @@ class TerzoConto_Installer {
         $categorie_modello_d_table = $wpdb->prefix . 'terzoconto_categorie_modello_d';
         $categorie_associazione_table = $wpdb->prefix . 'terzoconto_categorie_associazione';
         $conti_table = $wpdb->prefix . 'terzoconto_conti';
+        $nuovi_id = self::get_available_catalog_ids( $categorie_modello_d_table );
 
         $model_d = [
             ['A', 1, 'U', __('Materie prime, sussidiarie, di consumo e di merci', 'terzoconto-rendiconto-ets')],
@@ -626,20 +683,8 @@ class TerzoConto_Installer {
             ['E', 2, 'E', __('Altre entrate di supporto generale', 'terzoconto-rendiconto-ets')],
         ];
 
-        foreach ($model_d as $index => $item) {
-            $codice = $item[0] . (string) $item[1];
-            self::query_or_fail(
-                $wpdb->prepare(
-                    "INSERT INTO {$categorie_modello_d_table} (area, numero, tipo, codice, nome, ordinamento)
-                     VALUES (%s, %d, %s, %s, %s, %d) ON DUPLICATE KEY UPDATE id = id",
-                    $item[0],
-                    $item[1],
-                    $item[2],
-                    $codice,
-                    $item[3],
-                    $index + 1
-                )
-            );
+        foreach ($model_d as $index => [$area, $numero, $tipo, $nome]) {
+            self::upsert_voce_ministeriale( $categorie_modello_d_table, $nuovi_id, $area, $numero, $tipo, $nome, $index + 1 );
         }
 
         $categorie_assoc_count = (int) $wpdb->get_var(

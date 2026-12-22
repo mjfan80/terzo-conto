@@ -40,12 +40,15 @@ La modalità semplificata è ammessa dal 2026. Le voci analitiche e comuni si po
 ### Migrazione schema 1.3.0
 
 - L'installer aggiorna le tabelle e aggiunge i nodi per chiave logica senza ricreare gli ID esistenti. La versione pubblica resta `1.1.0`.
+- Il seed e la migrazione condividono l'allocazione degli ID. Le successive estensioni devono aggiungere le voci tramite lo stesso metodo, che usa solo ID liberi nel catalogo e privi di riferimenti dalle categorie associative. Gli ID orfani restano riservati senza aggiungere righe al catalogo.
 - Gli anni solari già rappresentati nel registro, anche da movimenti annullati, diventano esercizi analitici. Per ciascuno, la migrazione copia i collegamenti validi delle categorie associative, incluse quelle senza movimenti nell'anno. Riferimenti orfani restano nei dati originari e non generano una mappatura annuale.
 - La riesecuzione può riempire righe mancanti e preserva le modalità e le mappature annuali già registrate. Movimenti e categorie associative esistenti mantengono i propri ID e riferimenti.
 - `modello_d_id` alimenta la migrazione e i lettori della fase precedente. La mappatura annuale è autorevole per i nuovi metodi e le sue scritture non aggiornano il campo storico. La stampa D continua a usare il collegamento storico e le sole 49 voci A–E. Il passaggio dei lettori e dei percorsi di registrazione alla mappatura annuale va fatto insieme all'aggiornamento dei prospetti e alla verifica delle classificazioni mancanti.
+
+Su un database già aggiornato con la prima implementazione dello schema 1.3.0, un ID riutilizzato può apparire come collegamento valido sia nelle categorie associative sia nelle mappature annuali. Lo schema non registra quali riferimenti fossero orfani prima dell'upgrade. La correzione mantiene lo schema a 1.3.0 e lascia intatte le assegnazioni già presenti. Un confronto con un backup precedente all'upgrade consente di accertarne l'origine.
 
 Restano da completare il prospetto D, la generazione del Modello E e le interfacce annuali. Seguiranno la riconciliazione di giroconti e saldi iniziali, i figurativi, gli allegati del rendiconto, le comunicazioni delle erogazioni e gli adeguamenti degli importatori.
 
 ### Test di integrazione
 
-Su un'installazione WordPress di prova vuota, con WP-CLI e un utente amministratore, impostare `TERZOCONTO_TEST_DISPOSABLE=1` nell'ambiente ed eseguire `wp eval-file /percorso/terzo-conto/tests/modello-e-phase1.php`. Il plugin deve essere inattivo. Il test crea le proprie tabelle, ricostruisce uno schema storico 1.1.0 e verifica installazione, upgrade, replay, gerarchia e HTML del D. Il database di prova resta popolato al termine. Usarne uno vuoto per ogni esecuzione.
+Su un'installazione WordPress di prova vuota, con WP-CLI e un utente amministratore, impostare `TERZOCONTO_TEST_DISPOSABLE=1` nell'ambiente ed eseguire `wp eval-file /percorso/terzo-conto/tests/modello-e-phase1.php`. Il plugin deve essere inattivo. Il test verifica installazione, gerarchia, upgrade da 1.1.0, riesecuzione e HTML del D. Copre anche gli ID orfani nel seed e in una successiva estensione del catalogo, oltre al caso di un database già a schema 1.3.0. Il database di prova resta popolato al termine. Usarne uno vuoto per ogni esecuzione.
